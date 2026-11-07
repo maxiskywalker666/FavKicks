@@ -1127,20 +1127,31 @@ void FavKicksEditor::drawEnvelopeScreen (juce::Graphics& g, juce::Rectangle<floa
 
 juce::Path FavKicksEditor::createEnvelopePath (juce::Rectangle<float> area, int firstKnob) const
 {
-    // Small ADSR shape from the four knobs. Segment widths follow the square root of
-    // each time so short and long settings both stay readable.
+    // ADSR shape from the four controls on a fixed scale: each segment owns a share of
+    // the width and fills it as its time goes up to the control's maximum, so changing
+    // one time never rescales the others. The square root keeps short times readable.
     const auto value = [this, firstKnob] (int offset)
     {
         return static_cast<float> (knobs[static_cast<size_t> (firstKnob + offset)].slider.getValue());
     };
+    const auto segmentShare = [this, firstKnob] (int offset)
+    {
+        const auto& slider = knobs[static_cast<size_t> (firstKnob + offset)].slider;
+        const double proportion = (slider.getValue() - slider.getMinimum()) / std::max (slider.getMaximum() - slider.getMinimum(), 1.0e-6);
+        return static_cast<float> (std::sqrt (juce::jlimit (0.0, 1.0, proportion)));
+    };
 
-    const float attack = std::sqrt (value (0));
-    const float decay = std::sqrt (value (1));
+    constexpr float attackShare = 0.2f;
+    constexpr float decayShare = 0.3f;
+    constexpr float holdShare = 0.15f;
+    constexpr float releaseShare = 0.35f;
+
+    const float scale = area.getWidth();
+    const float attack = attackShare * segmentShare (0);
+    const float decay = decayShare * segmentShare (1);
     const float sustain = juce::jlimit (0.0f, 1.0f, value (2));
-    const float release = std::sqrt (value (3));
-    const float hold = 0.25f * (attack + decay + release + 1.0f);   // Gate held: fixed share
-    const float total = attack + decay + hold + release;
-    const float scale = area.getWidth() / std::max (total, 1.0e-3f);
+    const float hold = holdShare;
+    const float release = releaseShare * segmentShare (3);
 
     const float bottom = area.getBottom();
     const float top = area.getY();
