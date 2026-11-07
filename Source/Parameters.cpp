@@ -133,10 +133,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     // Tempo of the built-in 4/4 player (not a sound parameter)
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::bpm, 1 }, "BPM",
-        NormalisableRange<float> (40.0f, 300.0f, 1.0f), 128.0f,
+        NormalisableRange<float> (40.0f, 300.0f, 0.01f), 128.0f,
         AudioParameterFloatAttributes()
             .withLabel ("BPM")
-            .withStringFromValueFunction ([] (float value, int) { return juce::String (juce::roundToInt (value)); })
+            .withStringFromValueFunction ([] (float value, int) { return juce::String (value, 2); })
             .withValueFromStringFunction (parseNumber)));
 
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::keyTracking, 1 }, "Key Tracking", false));

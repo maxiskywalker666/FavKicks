@@ -71,7 +71,7 @@ juce::Label* FavKicksLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
     auto* label = LookAndFeel_V4::createSliderTextBox (slider);
     const bool isDisplay = slider.getSliderStyle() == juce::Slider::LinearBarVertical;
-    label->setFont (Theme::monoFont (isDisplay ? 20.0f : 14.0f));
+    label->setFont (Theme::monoFont (isDisplay ? 18.0f : 14.0f));
     label->setColour (juce::Label::textColourId, isDisplay ? Theme::displayText : Theme::value);
     label->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
     label->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);

@@ -6,6 +6,7 @@
 #include "PluginProcessor.h"
 #include "UI/FavKicksLookAndFeel.h"
 #include "UI/ModelKeyButton.h"
+#include "UI/TempoSlider.h"
 #include "UI/ArcVisualizer.h"
 
 #include <array>
@@ -91,7 +92,7 @@ private:
 
     // Built-in 4/4 player
     juce::TextButton playButton { "Play" };
-    juce::Slider bpmSlider;
+    TempoSlider bpmSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttachment;
     juce::TextButton bpmSyncButton { "Sync" };   // Lit while the tempo follows the host
 

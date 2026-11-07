@@ -18,6 +18,7 @@ namespace
     constexpr int kKeyHeight = ModelKeyButton::kLedGlow + ModelKeyButton::kLedSize + ModelKeyButton::kLedGap + 44;
 
     constexpr int kKeysScrollBarHeight = 7;
+    constexpr int kBpmDisplayWidth = 76;   // Fits "128.00"
     constexpr int kMaxUserKeyWidth = 160;
 
     constexpr int kWellY = 156;
@@ -96,10 +97,9 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     updatePlayButton();
 
     // Drag up/down or double-click to type the tempo.
-    bpmSlider.setSliderStyle (juce::Slider::LinearBarVertical);
-    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 36);
-    bpmSlider.setMouseDragSensitivity (300);
-    bpmSlider.setTooltip ("Tempo of the built-in player");
+    // Drag up/down to change the tempo slowly (Shift: finer), double-click to type it.
+    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kBpmDisplayWidth, 36);
+    bpmSlider.setTooltip ("Tempo: drag (Shift for fine), double-click to type");
     addAndMakeVisible (bpmSlider);
     bpmAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, ParamIds::bpm, bpmSlider);
 
@@ -863,14 +863,14 @@ void FavKicksEditor::resized()
     // Header buttons, right aligned
     hitButton.setBounds (kWidth - kMargin - 72, 10, 72, 44);
     resetButton.setBounds (hitButton.getX() - 12 - 76, 14, 76, 36);
-    playButton.setBounds (resetButton.getX() - 24 - 72, 14, 72, 36);
-    bpmSlider.setBounds (playButton.getX() - 8 - 64, 14, 64, 36);
+    playButton.setBounds (resetButton.getX() - 12 - 72, 14, 72, 36);
+    bpmSlider.setBounds (playButton.getX() - 8 - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
     bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, 20, 46, 24);
 
     // Visualizer fills the space between the subtitle and the "BPM" caption
     const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "FAVKICKS"));
     const int subtitleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::labelFont (16.0f), "RHYTHM KICK GENERATOR"));
-    const int visualizerX = kMargin + titleWidth + 14 + subtitleWidth + 16;
+    const int visualizerX = kMargin + titleWidth + 14 + subtitleWidth + 14;
     const int visualizerRight = bpmSlider.getX() - 54 - 10;   // Room for the "BPM" caption or the SYNC button
     arcVisualizer.setBounds (visualizerX, 14, juce::jmax (40, visualizerRight - visualizerX), 36);
 

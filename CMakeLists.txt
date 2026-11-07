@@ -51,6 +51,7 @@ target_sources(FavKicks PRIVATE
     Source/UI/Theme.cpp
     Source/UI/FavKicksLookAndFeel.cpp
     Source/UI/ModelKeyButton.cpp
+    Source/UI/TempoSlider.cpp
     Source/UI/ArcVisualizer.cpp
 )
 
