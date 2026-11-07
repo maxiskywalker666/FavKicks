@@ -198,19 +198,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     // Loop: restart the kick every n ms (top of the range = off), repeats fade over Loop Release
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::loopLength, 1 }, "Loop",
-        timeRange (5.0f, ParamIds::loopLengthOffMs, 120.0f), ParamIds::loopLengthOffMs,
+        timeRange (5.0f, ParamIds::loopLengthOffMs, 140.0f), ParamIds::loopLengthOffMs,
         juce::AudioParameterFloatAttributes()
             .withLabel ("ms")
             .withStringFromValueFunction ([] (float ms, int)
             {
-                return ms >= ParamIds::loopLengthOffMs - 0.05f ? juce::String ("off") : juce::String (juce::roundToInt (ms)) + " ms";
+                if (ms >= ParamIds::loopLengthOffMs - 0.05f)
+                    return juce::String ("off");
+                return ms < 1000.0f ? juce::String (juce::roundToInt (ms)) + " ms" : juce::String (ms / 1000.0f, 2) + " s";
             })
             .withValueFromStringFunction ([] (const juce::String& text)
             {
-                return text.trim().equalsIgnoreCase ("off") ? ParamIds::loopLengthOffMs : parseNumber (text);
+                if (text.trim().equalsIgnoreCase ("off"))
+                    return ParamIds::loopLengthOffMs;
+                const float value = parseNumber (text);
+                return text.containsIgnoreCase ("ms") || ! text.containsIgnoreCase ("s") ? value : value * 1000.0f;
             })));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::loopRelease, 1 }, "Loop Release",
-        timeRange (10.0f, 10000.0f, 800.0f), 1000.0f, timeAttributes()));
+        timeRange (10.0f, ParamIds::loopReleaseOffMs, 800.0f), 1000.0f,
+        juce::AudioParameterFloatAttributes()
+            .withLabel ("ms")
+            .withStringFromValueFunction ([] (float ms, int)
+            {
+                if (ms >= ParamIds::loopReleaseOffMs - 0.05f)
+                    return juce::String ("off");
+                return ms < 1000.0f ? juce::String (juce::roundToInt (ms)) + " ms" : juce::String (ms / 1000.0f, 2) + " s";
+            })
+            .withValueFromStringFunction ([] (const juce::String& text)
+            {
+                if (text.trim().equalsIgnoreCase ("off"))
+                    return ParamIds::loopReleaseOffMs;
+                const float value = parseNumber (text);
+                return text.containsIgnoreCase ("ms") || ! text.containsIgnoreCase ("s") ? value : value * 1000.0f;
+            })));
 
     // 707 only: crossfade between the machine's kick 1 (0) and kick 2 (1)
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::kick707Mix, 1 }, "707 Kick 1/2",

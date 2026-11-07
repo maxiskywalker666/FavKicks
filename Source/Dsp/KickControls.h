@@ -36,7 +36,7 @@ struct KickControls
     Envelope::Settings filterEnvelope { 0.0f, 300.0f, 0.0f, 300.0f };
 
     // Loop: the kick restarts every loopLengthMs (0 = off), cut to that length.
-    // loopReleaseMs is the time the repeats take to fade out (-60 dB).
+    // loopReleaseMs is the time the repeats take to fade out (-60 dB); 0 = no fade.
     float loopLengthMs = 0.0f;
     float loopReleaseMs = 1000.0f;
 

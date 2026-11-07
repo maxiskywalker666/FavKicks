@@ -111,7 +111,8 @@ KickControls FavKicksProcessor::readControls()
 
     const float loopMs = loopLengthParam->load();
     c.loopLengthMs = loopMs >= ParamIds::loopLengthOffMs - 0.05f ? 0.0f : loopMs;
-    c.loopReleaseMs = loopReleaseParam->load();
+    const float loopReleaseMs = loopReleaseParam->load();
+    c.loopReleaseMs = loopReleaseMs >= ParamIds::loopReleaseOffMs - 0.05f ? 0.0f : loopReleaseMs;
 
     // Pick up newly loaded samples; if the lock is busy, keep the previous ones for this block.
     const auto modelIndex = static_cast<size_t> (c.model);
@@ -264,6 +265,12 @@ float FavKicksProcessor::getHostBpm() const
     return hostBpm.load();
 }
 
+float FavKicksProcessor::getCurrentTempo() const
+{
+    const float host = hostBpm.load();
+    return (bpmFollowsHost.load() && host > 0.0f) ? host : bpmParam->load();
+}
+
 void FavKicksProcessor::parameterChanged (const juce::String& parameterID, float)
 {
     // The BPM parameter is never written by the plugin while following the host,
@@ -292,8 +299,7 @@ void FavKicksProcessor::addPlayerHits (int numSamples)
         playerWasRunning = true;
     }
 
-    const float host = hostBpm.load();
-    const float tempo = (bpmFollowsHost.load() && host > 0.0f) ? host : bpmParam->load();
+    const float tempo = getCurrentTempo();
     const double bpm = juce::jlimit (40.0, 300.0, static_cast<double> (tempo));
     const double beatInterval = currentSampleRate * 60.0 / bpm;
 

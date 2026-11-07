@@ -129,7 +129,9 @@ void KickVoice::trigger (const KickControls& controls, float velocity, int midiN
     loopFadeSamples = std::clamp (static_cast<int> (kLoopFadeMs * 0.001f * static_cast<float> (sampleRate)), 1, loopLengthSamples / 4 + 1);
     loopCounter = 0;
     loopGain = 1.0f;
-    loopGainCoeff = loopEnabled ? exponentialDecayCoeff (std::max (controls.loopReleaseMs, 1.0f) / 6.9078f, sampleRate) : 1.0f;
+    loopGainCoeff = (loopEnabled && controls.loopReleaseMs > 0.0f)
+                  ? exponentialDecayCoeff (controls.loopReleaseMs / 6.9078f, sampleRate)
+                  : 1.0f;   // No release: the loop runs until the note ends or a new kick comes in
 
     // Level and velocity
     const float velocityGain = 1.0f - controls.velocitySensitivity * (1.0f - std::clamp (velocity, 0.0f, 1.0f));

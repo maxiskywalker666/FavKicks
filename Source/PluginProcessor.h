@@ -59,6 +59,9 @@ public:
     void setBpmFollowsHost (bool shouldFollow);
     float getHostBpm() const;
 
+    // Tempo in use: the host's when following it, otherwise the BPM parameter.
+    float getCurrentTempo() const;
+
     // SAMPLE tab and saved tabs (message thread only). Each tab has two layers, A (0) and B (1).
     bool loadSampleLayer (int layer, const juce::File& file);
     juce::String getSampleLayerName (int layer) const;

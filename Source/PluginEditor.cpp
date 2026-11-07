@@ -47,6 +47,7 @@ namespace
     {
         const char* paramId;
         const char* title;
+        bool fader = false;   // Vertical fader instead of a knob
     };
 
     // Knob order matters: the groups below refer to these indices.
@@ -59,10 +60,10 @@ namespace
         { ParamIds::level,         "Level" },      // 4
         { ParamIds::drive,         "Drive" },      // 5  EXTRAS
         { ParamIds::compress,      "Compress" },   // 6
-        { ParamIds::ampAttack,     "Attack" },     // 7  AMP ENVELOPE
-        { ParamIds::ampDecay,      "Decay" },      // 8
-        { ParamIds::ampSustain,    "Sustain" },    // 9
-        { ParamIds::ampRelease,    "Release" },    // 10
+        { ParamIds::ampAttack,     "Attack",  true },     // 7  AMP ENVELOPE
+        { ParamIds::ampDecay,      "Decay",   true },      // 8
+        { ParamIds::ampSustain,    "Sustain", true },    // 9
+        { ParamIds::ampRelease,    "Release", true },    // 10
         { ParamIds::filterType,    "Type" },       // 11 FILTER
         { ParamIds::filterFreq,    "Freq" },       // 12
         { ParamIds::filterReso,    "Reso" },       // 13
@@ -72,12 +73,13 @@ namespace
         { ParamIds::filterSustain, "Sustain" },    // 17
         { ParamIds::filterRelease, "Release" },    // 18
         { ParamIds::loopLength,    "Loop" },       // 19 LOOP
-        { ParamIds::loopRelease,   "Release" }     // 20
+        { ParamIds::loopRelease,   "Release", true }     // 20
     };
 
     constexpr int kAmpEnvelopeFirstKnob = 7;
     constexpr int kFilterFirstKnob = 11;
     constexpr int kFilterEnvelopeFirstKnob = 15;
+    constexpr int kLoopKnob = 19;
 
     // Small drawing in a group's title bar
     enum class GroupPreview
@@ -96,17 +98,16 @@ namespace
         std::array<int, 6> slots;           // Knob indices, or kKeyTrackSlot
         GroupPreview preview;
         int previewFirstKnob;               // First knob the preview reads
-        bool faders;                        // Vertical faders instead of knobs
     };
 
     const KnobGroup kKnobGroups[] =
     {
-        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, GroupPreview::none,           -1,                       false },
-        { "LOOP",            0, 2, { 19, 20 },                        GroupPreview::none,           -1,                       true },
-        { "EXTRAS",          1, 2, { 5, 6 },                          GroupPreview::none,           -1,                       false },
-        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelopeScreen, kAmpEnvelopeFirstKnob,    true },
-        { "FILTER",          2, 4, { 11, 12, 13, 14 },                GroupPreview::filterResponse, kFilterFirstKnob,         false },
-        { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                GroupPreview::envelope,       kFilterEnvelopeFirstKnob, false }
+        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, GroupPreview::none,           -1 },
+        { "LOOP",            0, 2, { 19, 20 },                        GroupPreview::none,           -1 },
+        { "EXTRAS",          1, 2, { 5, 6 },                          GroupPreview::none,           -1 },
+        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelopeScreen, kAmpEnvelopeFirstKnob },
+        { "FILTER",          2, 4, { 11, 12, 13, 14 },                GroupPreview::filterResponse, kFilterFirstKnob },
+        { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                GroupPreview::envelope,       kFilterEnvelopeFirstKnob }
     };
 
     // Panel bounds of every group, computed from the layout above
@@ -290,12 +291,13 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     for (size_t i = 0; i < knobs.size(); ++i)
         setUpKnob (knobs[i], kKnobInfos[i].paramId, kKnobInfos[i].title);
 
-    // Some groups use vertical faders instead of knobs.
-    for (const auto& group : kKnobGroups)
-        if (group.faders)
-            for (int i = 0; i < group.numSlots; ++i)
-                if (group.slots[static_cast<size_t> (i)] != kKeyTrackSlot)
-                    knobs[static_cast<size_t> (group.slots[static_cast<size_t> (i)])].slider.setSliderStyle (juce::Slider::LinearVertical);
+    // Some controls are vertical faders instead of knobs.
+    for (size_t i = 0; i < knobs.size(); ++i)
+        if (kKnobInfos[i].fader)
+            knobs[i].slider.setSliderStyle (juce::Slider::LinearVertical);
+
+    // Loop length shows and snaps to note divisions of the current tempo (Shift + drag).
+    knobs[static_cast<size_t> (kLoopKnob)].slider.setTempoSource ([this] { return static_cast<double> (kickProcessor.getCurrentTempo()); });
 
     // Components above were created after the model keys: apply the well layout for the current model now.
     updateWellForModel (juce::roundToInt (state.getRawParameterValue (ParamIds::model)->load()));
@@ -853,6 +855,7 @@ void FavKicksEditor::selectSampleModel()
 void FavKicksEditor::timerCallback()
 {
     updateTempoDisplay();
+    knobs[static_cast<size_t> (kLoopKnob)].slider.refreshForTempo();
 
     // Keeps file names in sync, including when a session restores samples.
     const int model = getCurrentModel();

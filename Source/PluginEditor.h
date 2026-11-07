@@ -8,6 +8,7 @@
 #include "UI/ModelKeyButton.h"
 #include "UI/TempoSlider.h"
 #include "UI/ArcVisualizer.h"
+#include "UI/DivisionSlider.h"
 
 #include <array>
 #include <memory>
@@ -38,7 +39,7 @@ public:
 private:
     struct Knob
     {
-        juce::Slider slider;
+        DivisionSlider slider;   // Plain slider unless given a tempo source
         juce::Label label;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };

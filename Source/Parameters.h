@@ -31,7 +31,8 @@ namespace ParamIds
     inline constexpr const char* filterRelease = "filterRelease";
     inline constexpr const char* loopLength = "loopLength";
     inline constexpr const char* loopRelease = "loopRelease";
-    inline constexpr float loopLengthOffMs = 1000.0f;   // Loop fader at the top: loop off
+    inline constexpr float loopLengthOffMs = 4000.0f;    // Loop knob fully clockwise: loop off
+    inline constexpr float loopReleaseOffMs = 10000.0f;  // Loop release at the top: no fade (infinite)
     inline constexpr const char* bpm = "bpm";
     inline constexpr const char* kick707Mix = "kick707Mix";
 
