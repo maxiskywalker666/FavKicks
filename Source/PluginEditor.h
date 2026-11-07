@@ -53,6 +53,7 @@ private:
     void selectSampleModel();
     void timerCallback() override;
     void updatePlayButton();
+    void updateTempoDisplay();
     void updateWellForModel (int modelIndex);
     void layoutWell (int modelIndex);
     void attachBlendSlider (const char* paramId);
@@ -92,6 +93,7 @@ private:
     juce::TextButton playButton { "Play" };
     juce::Slider bpmSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttachment;
+    juce::TextButton bpmSyncButton { "Sync" };   // Lit while the tempo follows the host
 
     // Blend fader in the well: kick 1 / kick 2 on the 707, synth / sample on the synth
     // models once their slot holds a sample. Re-attached to the right parameter per model.

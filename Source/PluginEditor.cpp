@@ -103,6 +103,30 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     addAndMakeVisible (bpmSlider);
     bpmAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, ParamIds::bpm, bpmSlider);
 
+    // SYNC: lit while the tempo follows the host. Click to follow again, or to stop
+    // following (the current host tempo is then kept as the manual tempo).
+    bpmSyncButton.getProperties().set (kCompactButtonProperty, true);
+    bpmSyncButton.setTooltip ("Follow the host tempo");
+    bpmSyncButton.onClick = [this]
+    {
+        if (kickProcessor.isBpmFollowingHost())
+        {
+            if (auto* param = kickProcessor.getValueTreeState().getParameter (ParamIds::bpm))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost (param->convertTo0to1 (kickProcessor.getHostBpm()));
+                param->endChangeGesture();
+            }
+            kickProcessor.setBpmFollowsHost (false);
+        }
+        else
+        {
+            kickProcessor.setBpmFollowsHost (true);
+        }
+        updateTempoDisplay();
+    };
+    addChildComponent (bpmSyncButton);
+
     loadSampleButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     loadSampleButton.setColour (juce::TextButton::textColourOffId, Theme::wellText);
     loadSampleButton.onClick = [this]
@@ -216,6 +240,31 @@ FavKicksEditor::~FavKicksEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
+}
+
+void FavKicksEditor::updateTempoDisplay()
+{
+    const float hostBpm = kickProcessor.getHostBpm();
+    const bool hostHasTempo = hostBpm > 0.0f;
+    const bool following = hostHasTempo && kickProcessor.isBpmFollowingHost();
+
+    // The SYNC button only makes sense when the host provides a tempo.
+    bpmSyncButton.setVisible (hostHasTempo);
+    bpmSyncButton.setColour (juce::TextButton::buttonColourId, following ? Theme::displayText : juce::Colours::transparentBlack);
+    bpmSyncButton.setColour (juce::TextButton::textColourOffId, following ? Theme::keyText : Theme::headerSubText);
+
+    // While following, show the host tempo without writing it into the parameter
+    // (a parameter change would count as a manual edit).
+    if (following && std::abs (bpmSlider.getValue() - static_cast<double> (hostBpm)) > 0.01)
+        bpmSlider.setValue (static_cast<double> (hostBpm), juce::dontSendNotification);
+    else if (! following)
+    {
+        const double manual = static_cast<double> (kickProcessor.getValueTreeState().getRawParameterValue (ParamIds::bpm)->load());
+        if (std::abs (bpmSlider.getValue() - manual) > 0.01 && ! bpmSlider.isMouseButtonDown())
+            bpmSlider.setValue (manual, juce::dontSendNotification);
+    }
+
+    repaint (bpmSyncButton.getBounds().expanded (4));
 }
 
 void FavKicksEditor::updatePlayButton()
@@ -687,6 +736,8 @@ void FavKicksEditor::selectSampleModel()
 
 void FavKicksEditor::timerCallback()
 {
+    updateTempoDisplay();
+
     // Keeps file names in sync, including when a session restores samples.
     const int model = getCurrentModel();
     juce::String text;
@@ -779,7 +830,8 @@ void FavKicksEditor::paint (juce::Graphics& g)
     // Caption for the tempo display
     g.setColour (Theme::headerSubText);
     g.setFont (Theme::labelFont (14.0f));
-    g.drawText ("BPM", bpmSlider.getX() - 40, 14, 34, 36, juce::Justification::centredRight);
+    if (! bpmSyncButton.isVisible())
+        g.drawText ("BPM", bpmSlider.getX() - 40, 14, 34, 36, juce::Justification::centredRight);
 
     // Red stripe
     g.setColour (Theme::accent);
@@ -813,12 +865,13 @@ void FavKicksEditor::resized()
     resetButton.setBounds (hitButton.getX() - 12 - 76, 14, 76, 36);
     playButton.setBounds (resetButton.getX() - 24 - 72, 14, 72, 36);
     bpmSlider.setBounds (playButton.getX() - 8 - 64, 14, 64, 36);
+    bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, 20, 46, 24);
 
     // Visualizer fills the space between the subtitle and the "BPM" caption
     const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "FAVKICKS"));
     const int subtitleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::labelFont (16.0f), "RHYTHM KICK GENERATOR"));
     const int visualizerX = kMargin + titleWidth + 14 + subtitleWidth + 16;
-    const int visualizerRight = bpmSlider.getX() - 40 - 10;
+    const int visualizerRight = bpmSlider.getX() - 54 - 10;   // Room for the "BPM" caption or the SYNC button
     arcVisualizer.setBounds (visualizerX, 14, juce::jmax (40, visualizerRight - visualizerX), 36);
 
     // Key row (scrollable) and key tracking, which sits at the end of the MACHINE row

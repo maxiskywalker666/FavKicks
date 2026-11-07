@@ -15,6 +15,7 @@ namespace
     constexpr const char* kSamplePathProperty = "samplePath";     // SAMPLE tab, layer A
     constexpr const char* kSamplePathBProperty = "samplePathB";   // SAMPLE tab, layer B
     constexpr const char* kActiveTabProperty = "activeTab";       // Id of the selected saved tab
+    constexpr const char* kBpmFollowsHostProperty = "bpmFollowsHost";
 }
 
 FavKicksProcessor::FavKicksProcessor()
@@ -35,6 +36,7 @@ FavKicksProcessor::FavKicksProcessor()
     velocityParam = parameters.getRawParameterValue (ParamIds::velocity);
     compressParam = parameters.getRawParameterValue (ParamIds::compress);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
+    parameters.addParameterListener (ParamIds::bpm, this);
     kick707MixParam = parameters.getRawParameterValue (ParamIds::kick707Mix);
     sampleBlendParam = parameters.getRawParameterValue (ParamIds::sampleBlend);
 
@@ -52,6 +54,7 @@ FavKicksProcessor::FavKicksProcessor()
 
 FavKicksProcessor::~FavKicksProcessor()
 {
+    parameters.removeParameterListener (ParamIds::bpm, this);
     stopTimer();
 }
 
@@ -130,6 +133,8 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         visualizerFeed.hits.fetch_add (1);
     }
 
+    readHostTempo();
+
     combinedMidi.clear();
     combinedMidi.addEvents (midiMessages, 0, numSamples, 0);
     addPlayerHits (numSamples);
@@ -198,6 +203,37 @@ bool FavKicksProcessor::isPlayerRunning() const
     return playerRunning.load();
 }
 
+void FavKicksProcessor::readHostTempo()
+{
+    if (auto* hostPlayHead = getPlayHead())
+        if (const auto position = hostPlayHead->getPosition())
+            if (const auto bpm = position->getBpm())
+                hostBpm.store (static_cast<float> (*bpm));
+}
+
+bool FavKicksProcessor::isBpmFollowingHost() const
+{
+    return bpmFollowsHost.load();
+}
+
+void FavKicksProcessor::setBpmFollowsHost (bool shouldFollow)
+{
+    bpmFollowsHost.store (shouldFollow);
+}
+
+float FavKicksProcessor::getHostBpm() const
+{
+    return hostBpm.load();
+}
+
+void FavKicksProcessor::parameterChanged (const juce::String& parameterID, float)
+{
+    // The BPM parameter is never written by the plugin while following the host,
+    // so any change comes from the user (or host automation): stop following.
+    if (parameterID == ParamIds::bpm)
+        bpmFollowsHost.store (false);
+}
+
 void FavKicksProcessor::addPlayerHits (int numSamples)
 {
     if (! playerRunning.load())
@@ -213,7 +249,9 @@ void FavKicksProcessor::addPlayerHits (int numSamples)
         playerWasRunning = true;
     }
 
-    const double bpm = juce::jlimit (40.0, 300.0, static_cast<double> (bpmParam->load()));
+    const float host = hostBpm.load();
+    const float tempo = (bpmFollowsHost.load() && host > 0.0f) ? host : bpmParam->load();
+    const double bpm = juce::jlimit (40.0, 300.0, static_cast<double> (tempo));
     const double beatInterval = currentSampleRate * 60.0 / bpm;
 
     while (samplesUntilNextBeat < static_cast<double> (numSamples))
@@ -588,6 +626,7 @@ void FavKicksProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty (kSamplePathProperty, sampleTabs.getScratchFile (0).getFullPathName(), nullptr);
     state.setProperty (kSamplePathBProperty, sampleTabs.getScratchFile (1).getFullPathName(), nullptr);
     state.setProperty (kActiveTabProperty, sampleTabs.getSavedId (sampleTabs.getActive()), nullptr);
+    state.setProperty (kBpmFollowsHostProperty, bpmFollowsHost.load(), nullptr);
 
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -601,6 +640,9 @@ void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     const auto state = juce::ValueTree::fromXml (*xml);
     parameters.replaceState (state);
+
+    // Restoring the BPM parameter looks like a manual change: put the saved choice back.
+    bpmFollowsHost.store (static_cast<bool> (state.getProperty (kBpmFollowsHostProperty, true)));
 
     // Reload the SAMPLE tab's files, if they are still on disk, then the selected tab.
     sampleTabs.setActive (SampleTabs::kScratch);

@@ -14,7 +14,8 @@
 #include <vector>
 
 class FavKicksProcessor : public juce::AudioProcessor,
-                         private juce::Timer
+                         private juce::Timer,
+                         private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     FavKicksProcessor();
@@ -49,6 +50,12 @@ public:
     // Built-in player: one kick per beat (4/4) at the BPM parameter, independent of the host.
     void setPlayerRunning (bool shouldRun);
     bool isPlayerRunning() const;
+
+    // Tempo: follows the host's tempo until the BPM is changed by hand.
+    // getHostBpm() returns 0 when the host gives no tempo (standalone).
+    bool isBpmFollowingHost() const;
+    void setBpmFollowsHost (bool shouldFollow);
+    float getHostBpm() const;
 
     // SAMPLE tab and saved tabs (message thread only). Each tab has two layers, A (0) and B (1).
     bool loadSampleLayer (int layer, const juce::File& file);
@@ -86,6 +93,8 @@ private:
     void addPlayerHits (int numSamples);
     void updateVisualizerFeed (const float* samples, int numSamples);
     void timerCallback() override;
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+    void readHostTempo();
 
     static constexpr size_t kNumModels = static_cast<size_t> (KickModelId::Count);
     static juce::File getSlotFolder();
@@ -102,6 +111,8 @@ private:
 
     // Built-in player state (audio thread, except playerRunning)
     std::atomic<bool> playerRunning { false };
+    std::atomic<bool> bpmFollowsHost { true };
+    std::atomic<float> hostBpm { 0.0f };
     bool playerWasRunning = false;
     double samplesUntilNextBeat = 0.0;
     double currentSampleRate = 44100.0;
