@@ -12,10 +12,10 @@ namespace
     constexpr int kHeaderHeight = 64;
     constexpr int kStripeHeight = 6;
 
-    constexpr int kKeysY = 84;
+    constexpr int kKeysY = 81;   // LED glow starts here, the LED itself at 84
     constexpr int kKeyWidth = 76;
     constexpr int kKeyGap = 10;
-    constexpr int kKeyHeight = ModelKeyButton::kLedSize + ModelKeyButton::kLedGap + 44;
+    constexpr int kKeyHeight = ModelKeyButton::kLedGlow + ModelKeyButton::kLedSize + ModelKeyButton::kLedGap + 44;
 
     constexpr int kKeysScrollBarHeight = 7;
     constexpr int kMaxUserKeyWidth = 160;

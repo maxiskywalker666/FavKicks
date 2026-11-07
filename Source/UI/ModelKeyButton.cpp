@@ -13,7 +13,8 @@ void ModelKeyButton::paintButton (juce::Graphics& g, bool isMouseOverButton, boo
     auto bounds = getLocalBounds().toFloat();
 
     // LED
-    const auto ledArea = bounds.removeFromTop (static_cast<float> (kLedSize));
+    // The LED sits kLedGlow below the top edge so its halo is not clipped.
+    const auto ledArea = bounds.removeFromTop (static_cast<float> (kLedSize + kLedGlow)).withTrimmedTop (static_cast<float> (kLedGlow));
     const auto led = juce::Rectangle<float> (static_cast<float> (kLedSize), static_cast<float> (kLedSize))
                          .withCentre (ledArea.getCentre());
     const bool lit = getToggleState();
@@ -25,7 +26,7 @@ void ModelKeyButton::paintButton (juce::Graphics& g, bool isMouseOverButton, boo
     else if (lit)
     {
         g.setColour (Theme::ledOn.withAlpha (0.3f));
-        g.fillEllipse (led.expanded (3.0f));
+        g.fillEllipse (led.expanded (static_cast<float> (kLedGlow)));
     }
     if (showsLed)
     {

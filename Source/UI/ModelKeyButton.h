@@ -23,6 +23,7 @@ public:
     int getIdealWidth (int minimumWidth, int maximumWidth) const;
 
     static constexpr int kLedSize = 10;
+    static constexpr int kLedGlow = 3;   // Halo around a lit LED, kept inside the button
     static constexpr int kLedGap = 6;
 
 private:
