@@ -2,9 +2,10 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// Tempo display that changes slowly when dragged: 0.05 BPM per pixel, or 0.01 BPM
-// per pixel while Shift is held. Dragging up raises the tempo. Double-click still
-// edits the value as text.
+// Tempo display edited by dragging up or down over the digits:
+//  - over the integer part: whole BPM steps, the decimals stay as they are
+//  - over the decimals: 0.01 BPM steps
+// Holding Shift makes both slower. Double-click still edits the value as text.
 class TempoSlider : public juce::Slider
 {
 public:
@@ -13,10 +14,16 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
 
-    static constexpr double kBpmPerPixel = 0.05;
-    static constexpr double kFineBpmPerPixel = 0.01;
+    static constexpr int kPixelsPerBpm = 8;            // Integer part
+    static constexpr int kFinePixelsPerBpm = 24;       // Integer part with Shift
+    static constexpr int kPixelsPerHundredth = 1;      // Decimals
+    static constexpr int kFinePixelsPerHundredth = 4;  // Decimals with Shift
 
 private:
-    double dragValue = 0.0;   // Unrounded value accumulated during a drag
-    float lastDragY = 0.0f;
+    bool isOverDecimals (float x);
+
+    bool editingDecimals = false;
+    bool anchorShift = false;
+    double anchorValue = 0.0;   // Value when the drag (or the last Shift change) started
+    float anchorY = 0.0f;
 };

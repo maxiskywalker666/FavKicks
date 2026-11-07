@@ -97,9 +97,9 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     updatePlayButton();
 
     // Drag up/down or double-click to type the tempo.
-    // Drag up/down to change the tempo slowly (Shift: finer), double-click to type it.
+    // Drag over the whole number or over the decimals (Shift: slower), double-click to type.
     bpmSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kBpmDisplayWidth, 36);
-    bpmSlider.setTooltip ("Tempo: drag (Shift for fine), double-click to type");
+    bpmSlider.setTooltip ("Tempo: drag over the whole number or the decimals (Shift: slower), double-click to type");
     addAndMakeVisible (bpmSlider);
     bpmAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, ParamIds::bpm, bpmSlider);
 
