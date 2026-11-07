@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_data_structures/juce_data_structures.h>
 
 #include "Dsp/KickSample.h"
 
@@ -51,8 +52,13 @@ public:
     float getBlend() const;
     void setBlend (float newBlend);
 
-    // Saves the SAMPLE tab as a new tab. Returns its index, or -1 on failure.
-    int saveScratchAs (const juce::String& name);
+    // Note locks of the active saved tab (an invalid tree for the SAMPLE tab, whose locks
+    // live in the session). Setting them on a saved tab writes them to disk.
+    juce::ValueTree getLocks() const;
+    void setLocks (const juce::ValueTree& newLocks);
+
+    // Saves the SAMPLE tab as a new tab, with the given note locks. Returns its index, or -1 on failure.
+    int saveScratchAs (const juce::String& name, const juce::ValueTree& locks);
     void deleteSaved (int tabIndex);
     void renameSaved (int tabIndex, const juce::String& newName);
 
@@ -66,6 +72,7 @@ private:
         std::array<juce::String, kNumLayers> layerNames;   // Original file names
         std::array<juce::File, kNumLayers> layerFiles;     // Scratch: original files; saved: copies
         float blend = 0.0f;
+        juce::ValueTree locks;   // Note locks (saved tabs only)
     };
 
     static juce::File getTabsFolder();

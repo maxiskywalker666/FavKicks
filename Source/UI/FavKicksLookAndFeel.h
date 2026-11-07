@@ -8,6 +8,9 @@ inline constexpr const char* kCompactButtonProperty = "favkicksCompact";
 // Set to true on a stepped rotary slider: radial marks at each step replace the scale dots.
 inline constexpr const char* kStepMarksProperty = "favkicksStepMarks";
 
+// Set to true on a knob or fader whose value is locked for the selected note (P-LOCK).
+inline constexpr const char* kLockedProperty = "favkicksLocked";
+
 // Draws knobs, buttons and toggles in the vintage "Silver" style.
 class FavKicksLookAndFeel : public juce::LookAndFeel_V4
 {

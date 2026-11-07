@@ -336,6 +336,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
             .withValueFromStringFunction (parseNumber)));
 
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::keyTracking, 1 }, "Key Tracking", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::noteLocks, 1 }, "P-Lock", false));
 
     return layout;
 }

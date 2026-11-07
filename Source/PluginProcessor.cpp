@@ -25,29 +25,10 @@ FavKicksProcessor::FavKicksProcessor()
       sampleTabs ([this] (const juce::File& file) { return readSampleFile (file); })
 {
     modelParam = parameters.getRawParameterValue (ParamIds::model);
-    tuneParam = parameters.getRawParameterValue (ParamIds::tune);
-    decayParam = parameters.getRawParameterValue (ParamIds::decay);
-    clickParam = parameters.getRawParameterValue (ParamIds::click);
-    toneParam = parameters.getRawParameterValue (ParamIds::tone);
-    driveParam = parameters.getRawParameterValue (ParamIds::drive);
-    levelParam = parameters.getRawParameterValue (ParamIds::level);
-    ampAttackParam = parameters.getRawParameterValue (ParamIds::ampAttack);
-    ampDecayParam = parameters.getRawParameterValue (ParamIds::ampDecay);
-    ampSustainParam = parameters.getRawParameterValue (ParamIds::ampSustain);
-    ampReleaseParam = parameters.getRawParameterValue (ParamIds::ampRelease);
-    filterTypeParam = parameters.getRawParameterValue (ParamIds::filterType);
-    filterFreqParam = parameters.getRawParameterValue (ParamIds::filterFreq);
-    filterResoParam = parameters.getRawParameterValue (ParamIds::filterReso);
-    filterEnvParam = parameters.getRawParameterValue (ParamIds::filterEnv);
-    filterAttackParam = parameters.getRawParameterValue (ParamIds::filterAttack);
-    filterDecayParam = parameters.getRawParameterValue (ParamIds::filterDecay);
-    filterSustainParam = parameters.getRawParameterValue (ParamIds::filterSustain);
-    filterReleaseParam = parameters.getRawParameterValue (ParamIds::filterRelease);
-    loopLengthParam = parameters.getRawParameterValue (ParamIds::loopLength);
-    loopReleaseParam = parameters.getRawParameterValue (ParamIds::loopRelease);
+    for (int i = 0; i < NoteLocks::numParams; ++i)
+        soundParams[static_cast<size_t> (i)] = parameters.getRawParameterValue (NoteLocks::getParamId (i));
+    noteLocksParam = parameters.getRawParameterValue (ParamIds::noteLocks);
     loopSyncParam = parameters.getRawParameterValue (ParamIds::loopSync);
-    loopDivisionParam = parameters.getRawParameterValue (ParamIds::loopDivision);
-    compressParam = parameters.getRawParameterValue (ParamIds::compress);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
     parameters.addParameterListener (ParamIds::bpm, this);
     kick707MixParam = parameters.getRawParameterValue (ParamIds::kick707Mix);
@@ -62,11 +43,13 @@ FavKicksProcessor::FavKicksProcessor()
     loadBuiltInSamples();
     loadSlotsFromDisk();
     sampleTabs.loadSavedTabsFromDisk();
+    publishNoteLocks();
     startTimer (1000);
 }
 
 FavKicksProcessor::~FavKicksProcessor()
 {
+    flushTabLocks();
     parameters.removeParameterListener (ParamIds::bpm, this);
     stopTimer();
 }
@@ -90,41 +73,87 @@ bool FavKicksProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
     return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
 }
 
-KickControls FavKicksProcessor::readControls()
+void FavKicksProcessor::applySoundValues (KickControls& c, const SoundValues& v) const
 {
-    KickControls c;
-    c.model = static_cast<KickModelId> (juce::jlimit (0, getNumKickModels() - 1,
-                                                      static_cast<int> (modelParam->load())));
-    c.tuneSemitones = tuneParam->load();
-    c.decayScale = decayParam->load();
-    c.clickScale = clickParam->load();
-    c.toneOctaves = toneParam->load();
-    c.extraDrive = driveParam->load();
-    c.levelDb = levelParam->load();
-    c.compressAmount = compressParam->load();
-    c.keyTracking = keyTrackingParam->load() > 0.5f;
+    c.tuneSemitones = v[NoteLocks::tune];
+    c.decayScale = v[NoteLocks::decay];
+    c.clickScale = v[NoteLocks::click];
+    c.toneOctaves = v[NoteLocks::tone];
+    c.extraDrive = v[NoteLocks::drive];
+    c.levelDb = v[NoteLocks::level];
+    c.compressAmount = v[NoteLocks::compress];
 
-    c.ampEnvelope = { ampAttackParam->load(), ampDecayParam->load(), ampSustainParam->load(), ampReleaseParam->load() };
-    c.filterType = static_cast<int> (filterTypeParam->load());
-    c.filterCutoffHz = filterFreqParam->load();
-    c.filterResonance = filterResoParam->load();
-    c.filterEnvAmount = filterEnvParam->load();
-    c.filterEnvelope = { filterAttackParam->load(), filterDecayParam->load(), filterSustainParam->load(), filterReleaseParam->load() };
+    c.ampEnvelope = { v[NoteLocks::ampAttack], v[NoteLocks::ampDecay], v[NoteLocks::ampSustain], v[NoteLocks::ampRelease] };
+    c.filterType = static_cast<int> (v[NoteLocks::filterType]);
+    c.filterCutoffHz = v[NoteLocks::filterFreq];
+    c.filterResonance = v[NoteLocks::filterReso];
+    c.filterEnvAmount = v[NoteLocks::filterEnv];
+    c.filterEnvelope = { v[NoteLocks::filterAttack], v[NoteLocks::filterDecay], v[NoteLocks::filterSustain], v[NoteLocks::filterRelease] };
 
     if (loopSyncParam->load() > 0.5f)
     {
         // Synced: a note division of the tempo in use
-        const int division = juce::roundToInt (loopDivisionParam->load());
+        const int division = juce::roundToInt (v[NoteLocks::loopDivision]);
         const double bpm = juce::jlimit (20.0, 400.0, static_cast<double> (getCurrentTempo()));
         c.loopLengthMs = static_cast<float> (LoopDivisions::getBeats (division) * 60000.0 / bpm);
     }
     else
     {
-        const float loopMs = loopLengthParam->load();
+        const float loopMs = v[NoteLocks::loopLength];
         c.loopLengthMs = loopMs >= ParamIds::loopLengthOffMs - 0.05f ? 0.0f : loopMs;
     }
-    const float loopReleaseMs = loopReleaseParam->load();
+
+    const float loopReleaseMs = v[NoteLocks::loopRelease];
     c.loopReleaseMs = loopReleaseMs >= ParamIds::loopReleaseOffMs - 0.05f ? 0.0f : loopReleaseMs;
+}
+
+void FavKicksProcessor::startNote (int note, float velocity, const KickControls& baseControls)
+{
+    lastPlayedNote.store (note);
+    noteOnCount.fetch_add (1);
+    visualizerFeed.hits.fetch_add (1);
+
+    // P-LOCK: a note with locks plays the base sound with its locked values.
+    const auto& table = (baseControls.model == KickModelId::Sample && audioThreadTabLocks != nullptr) ? audioThreadTabLocks
+                                                                                                      : audioThreadSessionLocks;
+    if (noteLocksParam->load() <= 0.5f || table == nullptr || ! table->hasAnyLock (note))
+    {
+        engine.noteOn (note, velocity);
+        return;
+    }
+
+    auto values = baseSoundValues;
+    for (int i = 0; i < NoteLocks::numParams; ++i)
+        if (table->has (note, i))
+            values[static_cast<size_t> (i)] = table->get (note, i);
+
+    KickControls locked = baseControls;
+    applySoundValues (locked, values);
+    engine.setControls (locked);
+    engine.noteOn (note, velocity);
+    engine.setControls (baseControls);   // The voice captured its controls at trigger time
+}
+
+KickControls FavKicksProcessor::readControls()
+{
+    KickControls c;
+    c.model = static_cast<KickModelId> (juce::jlimit (0, getNumKickModels() - 1,
+                                                      static_cast<int> (modelParam->load())));
+    c.keyTracking = keyTrackingParam->load() > 0.5f && noteLocksParam->load() <= 0.5f;   // P-LOCK replaces key tracking
+
+    for (size_t i = 0; i < baseSoundValues.size(); ++i)
+        baseSoundValues[i] = soundParams[i]->load();
+    applySoundValues (c, baseSoundValues);
+
+    // Pick up edited note locks; if the lock is busy, keep the previous ones for this block.
+    {
+        const juce::SpinLock::ScopedTryLockType lock (noteLockLock);
+        if (lock.isLocked())
+        {
+            audioThreadSessionLocks = publishedSessionLocks;
+            audioThreadTabLocks = publishedTabLocks;
+        }
+    }
 
     // Pick up newly loaded samples; if the lock is busy, keep the previous ones for this block.
     const auto modelIndex = static_cast<size_t> (c.model);
@@ -166,16 +195,14 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const int numSamples = buffer.getNumSamples();
     float* mono = buffer.getWritePointer (0);
 
-    engine.setControls (readControls());
+    const KickControls baseControls = readControls();
+    engine.setControls (baseControls);
 
     if (auditionReleasePending.exchange (false))
         engine.noteOff (36);
 
     if (auditionPending.exchange (false))
-    {
-        engine.noteOn (36, 1.0f);
-        visualizerFeed.hits.fetch_add (1);
-    }
+        startNote (36, 1.0f, baseControls);
 
     readHostTempo();
 
@@ -196,10 +223,7 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
         const auto message = metadata.getMessage();
         if (message.isNoteOn())
-        {
-            engine.noteOn (message.getNoteNumber(), message.getFloatVelocity());
-            visualizerFeed.hits.fetch_add (1);
-        }
+            startNote (message.getNoteNumber(), message.getFloatVelocity(), baseControls);
         else if (message.isNoteOff())
             engine.noteOff (message.getNoteNumber());
         else if (message.isAllNotesOff() || message.isAllSoundOff())
@@ -455,8 +479,10 @@ int FavKicksProcessor::getActiveSampleTab() const
 
 void FavKicksProcessor::selectSampleTab (int tabIndex)
 {
+    flushTabLocks();
     sampleTabs.setActive (tabIndex);
     publishActiveTab();
+    loadTabLocks();
 
     // Each tab remembers its A/B blend.
     if (auto* param = parameters.getParameter (ParamIds::sampleBlend))
@@ -477,7 +503,7 @@ void FavKicksProcessor::selectSampleTab (int tabIndex)
 int FavKicksProcessor::saveSampleTabAs (const juce::String& name)
 {
     sampleTabs.setBlend (sampleBlendParam->load());
-    const int index = sampleTabs.saveScratchAs (name);
+    const int index = sampleTabs.saveScratchAs (name, sessionLocks.toValueTree());   // The new tab starts with the session's locks
     if (index >= 0)
         selectSampleTab (index);
     return index;
@@ -491,12 +517,17 @@ void FavKicksProcessor::renameSavedTab (int tabIndex, const juce::String& newNam
 void FavKicksProcessor::deleteSavedTab (int tabIndex)
 {
     const bool wasActive = (sampleTabs.getActive() == tabIndex);
+    if (wasActive)
+        tabLocksDirty = false;   // Its folder is about to go
+    else
+        flushTabLocks();
     sampleTabs.deleteSaved (tabIndex);
 
     if (wasActive)
         selectSampleTab (SampleTabs::kScratch);
     else
         publishActiveTab();
+    loadTabLocks();
 }
 
 bool FavKicksProcessor::modelHasSlot (int modelIndex)
@@ -631,10 +662,133 @@ void FavKicksProcessor::timerCallback()
         return s == current || s == currentB || std::find (slots.begin(), slots.end(), s) != slots.end();
     };
 
+    // Note locks: write pending tab edits, release copies the audio thread no longer holds.
+    flushTabLocks();
+    std::shared_ptr<const NoteLocks> currentSessionLocks;
+    std::shared_ptr<const NoteLocks> currentTabLocks;
+    {
+        const juce::SpinLock::ScopedLockType lock (noteLockLock);
+        currentSessionLocks = publishedSessionLocks;
+        currentTabLocks = publishedTabLocks;
+    }
+    retainedNoteLocks.erase (std::remove_if (retainedNoteLocks.begin(), retainedNoteLocks.end(),
+                                             [&] (const auto& l) { return l != currentSessionLocks && l != currentTabLocks && l.use_count() == 1; }),
+                             retainedNoteLocks.end());
+
     // use_count() == 1 also counts our local copies, so in-use samples are checked first.
     retainedSamples.erase (std::remove_if (retainedSamples.begin(), retainedSamples.end(),
                                            [&] (const auto& s) { return ! isInUse (s) && s.use_count() == 1; }),
                            retainedSamples.end());
+}
+
+bool FavKicksProcessor::isNoteLockModeOn() const
+{
+    return noteLocksParam->load() > 0.5f;
+}
+
+int FavKicksProcessor::getLastPlayedNote() const
+{
+    return lastPlayedNote.load();
+}
+
+int FavKicksProcessor::getNoteOnCount() const
+{
+    return noteOnCount.load();
+}
+
+bool FavKicksProcessor::locksFollowTab() const
+{
+    const int model = juce::roundToInt (modelParam->load());
+    return model == static_cast<int> (KickModelId::Sample) && sampleTabs.getActive() != SampleTabs::kScratch;
+}
+
+NoteLocks& FavKicksProcessor::editableLocks()
+{
+    return locksFollowTab() ? tabLocks : sessionLocks;
+}
+
+const NoteLocks& FavKicksProcessor::editableLocks() const
+{
+    return locksFollowTab() ? tabLocks : sessionLocks;
+}
+
+bool FavKicksProcessor::hasNoteLock (int note, int param) const
+{
+    return editableLocks().has (note, param);
+}
+
+float FavKicksProcessor::getNoteLock (int note, int param) const
+{
+    return editableLocks().get (note, param);
+}
+
+void FavKicksProcessor::setNoteLock (int note, int param, float value)
+{
+    editableLocks().set (note, param, value);
+    markLocksEdited();
+}
+
+void FavKicksProcessor::clearNoteLock (int note, int param)
+{
+    editableLocks().clear (note, param);
+    markLocksEdited();
+}
+
+void FavKicksProcessor::clearNoteLocks (int note)
+{
+    editableLocks().clearNote (note);
+    markLocksEdited();
+}
+
+void FavKicksProcessor::clearAllNoteLocks()
+{
+    editableLocks().clearAll();
+    markLocksEdited();
+}
+
+int FavKicksProcessor::countNoteLocks (int note) const
+{
+    return editableLocks().countLocks (note);
+}
+
+void FavKicksProcessor::markLocksEdited()
+{
+    if (locksFollowTab())
+        tabLocksDirty = true;   // Written to disk by the timer, not on every knob move
+
+    publishNoteLocks();
+}
+
+void FavKicksProcessor::publishNoteLocks()
+{
+    const bool tabActive = sampleTabs.getActive() != SampleTabs::kScratch;
+
+    auto session = std::make_shared<const NoteLocks> (sessionLocks);
+    auto tab = tabActive ? std::make_shared<const NoteLocks> (tabLocks) : nullptr;
+    retainedNoteLocks.push_back (session);
+    if (tab != nullptr)
+        retainedNoteLocks.push_back (tab);
+
+    const juce::SpinLock::ScopedLockType lock (noteLockLock);
+    publishedSessionLocks = std::move (session);
+    publishedTabLocks = std::move (tab);
+}
+
+void FavKicksProcessor::flushTabLocks()
+{
+    if (! tabLocksDirty)
+        return;
+
+    tabLocksDirty = false;
+    if (sampleTabs.getActive() != SampleTabs::kScratch)
+        sampleTabs.setLocks (tabLocks.toValueTree());
+}
+
+void FavKicksProcessor::loadTabLocks()
+{
+    tabLocks = NoteLocks::fromValueTree (sampleTabs.getLocks());
+    tabLocksDirty = false;
+    publishNoteLocks();
 }
 
 juce::AudioProcessorValueTreeState& FavKicksProcessor::getValueTreeState()
@@ -707,6 +861,7 @@ void FavKicksProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty (kSamplePathBProperty, sampleTabs.getScratchFile (1).getFullPathName(), nullptr);
     state.setProperty (kActiveTabProperty, sampleTabs.getSavedId (sampleTabs.getActive()), nullptr);
     state.setProperty (kBpmFollowsHostProperty, bpmFollowsHost.load(), nullptr);
+    state.appendChild (sessionLocks.toValueTree(), nullptr);   // Saved tabs keep their own locks on disk
 
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -718,7 +873,15 @@ void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
         return;
 
-    const auto state = juce::ValueTree::fromXml (*xml);
+    auto state = juce::ValueTree::fromXml (*xml);
+
+    // Session note locks travel with the state but are not parameters.
+    const auto locksTree = state.getChildWithName (NoteLocks::treeType);
+    sessionLocks = NoteLocks::fromValueTree (locksTree);
+    if (locksTree.isValid())
+        state.removeChild (locksTree, nullptr);
+
+    flushTabLocks();
     parameters.replaceState (state);
 
     // Restoring the BPM parameter looks like a manual change: put the saved choice back.
@@ -738,6 +901,7 @@ void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     sampleTabs.setActive (sampleTabs.findSavedById (state.getProperty (kActiveTabProperty).toString()));
     publishActiveTab();
+    loadTabLocks();
 }
 
 // Plugin entry point

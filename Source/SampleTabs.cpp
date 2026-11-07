@@ -56,6 +56,8 @@ void SampleTabs::loadSavedTabsFromDisk()
         tab.name = info->getStringAttribute ("name", tab.id);
         tab.createdMs = info->getStringAttribute ("created").getLargeIntValue();
         tab.blend = static_cast<float> (info->getDoubleAttribute ("blend", 0.0));
+        if (auto* locksXml = info->getChildByName ("NoteLocks"))
+            tab.locks = juce::ValueTree::fromXml (*locksXml);
 
         for (int layer = 0; layer < kNumLayers; ++layer)
         {
@@ -217,13 +219,31 @@ void SampleTabs::writeTabInfo (const Tab& tab) const
     info.setAttribute ("name", tab.name);
     info.setAttribute ("created", juce::String (tab.createdMs));
     info.setAttribute ("blend", static_cast<double> (tab.blend));
+    if (tab.locks.isValid() && tab.locks.getNumChildren() > 0)
+        if (auto locksXml = tab.locks.createXml())
+            info.addChildElement (locksXml.release());
 
     const auto folder = getTabsFolder().getChildFile (tab.id);
     if (folder.createDirectory())
         info.writeTo (folder.getChildFile (kInfoFileName));
 }
 
-int SampleTabs::saveScratchAs (const juce::String& name)
+juce::ValueTree SampleTabs::getLocks() const
+{
+    return active == kScratch ? juce::ValueTree() : activeTab().locks;
+}
+
+void SampleTabs::setLocks (const juce::ValueTree& newLocks)
+{
+    if (active == kScratch)
+        return;
+
+    auto& tab = activeTab();
+    tab.locks = newLocks.createCopy();
+    writeTabInfo (tab);
+}
+
+int SampleTabs::saveScratchAs (const juce::String& name, const juce::ValueTree& locks)
 {
     if (scratch.layers[0] == nullptr)
         return -1;
@@ -233,6 +253,7 @@ int SampleTabs::saveScratchAs (const juce::String& name)
     tab.name = name.trim().isNotEmpty() ? name.trim() : juce::String ("Kick");
     tab.createdMs = juce::Time::currentTimeMillis();
     tab.blend = scratch.blend;
+    tab.locks = locks.createCopy();
 
     for (int layer = 0; layer < kNumLayers; ++layer)
     {

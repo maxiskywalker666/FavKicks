@@ -29,6 +29,10 @@ public:
     bool keyStateChanged (bool isKeyDown) override;
     void parentHierarchyChanged() override;
 
+    // P-LOCK editing: double-click or right-click a locked knob to clear its lock.
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
+
     // Drag and drop of an audio file loads it into the Sample model.
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray& files, int x, int y) override;
@@ -91,6 +95,25 @@ private:
 
     juce::ToggleButton keyTrackingButton { "Key track" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> keyTrackingAttachment;
+
+    // P-LOCK: with the mode on, the last played note is selected and the knobs edit its
+    // locks (detached from the parameters). lockNote = -1 edits the base sound.
+    juce::ToggleButton noteLockButton { "P-Lock" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> noteLockAttachment;
+    juce::TextButton lockNoteButton;   // Selected note in the MACHINE title; click for the menu
+    int lockNote = -1;
+    int lastSeenNoteOnCount = 0;
+    bool knobsEditLocks = false;
+    void updateNoteLockEditing();
+    void refreshLockKnobs();
+    void updateLockNoteButton();
+    void showLockNoteMenu();
+    void clearKnobLock (int knobIndex);
+    int findKnob (const juce::Component* component) const;   // -1 if not a knob slider
+    int lockParamForKnob (int knobIndex) const;               // NoteLocks param, or -1
+    const char* paramIdForKnob (int knobIndex) const;
+    void attachKnob (int knobIndex);
+    void onKnobValueChanged (int knobIndex);
 
     juce::TextButton hitButton { "Hit" };
     juce::TextButton resetButton { "Reset" };

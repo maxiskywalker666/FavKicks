@@ -49,6 +49,7 @@ namespace ParamIds
     // Blend parameter of a model, or nullptr if the model has no sample slot.
     const char* blendParamForModel (int modelIndex);
     inline constexpr const char* keyTracking = "keyTracking";
+    inline constexpr const char* noteLocks = "noteLocks";   // P-LOCK: each MIDI note plays its own locked variation
 }
 
 // Note divisions of the synced loop, shortest first. The last choice is "off".

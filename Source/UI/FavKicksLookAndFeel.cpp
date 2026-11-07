@@ -73,6 +73,13 @@ void FavKicksLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
     g.setColour (Theme::knobSkirt);
     g.fillEllipse (juce::Rectangle<float> (skirtDiameter, skirtDiameter).withCentre (centre));
 
+    // P-LOCK: ring around the skirt when the value is locked for the selected note
+    if (static_cast<bool> (slider.getProperties()[kLockedProperty]))
+    {
+        g.setColour (Theme::displayText);
+        g.drawEllipse (juce::Rectangle<float> (skirtDiameter, skirtDiameter).withCentre (centre).reduced (1.0f), 2.5f);
+    }
+
     g.setColour (Theme::knobCap);
     g.fillEllipse (juce::Rectangle<float> (capDiameter, capDiameter).withCentre (centre));
 
@@ -175,7 +182,10 @@ void FavKicksLookAndFeel::drawVerticalFader (juce::Graphics& g, juce::Rectangle<
 
     g.setColour (juce::Colours::black.withAlpha (0.25f));
     g.fillRoundedRectangle (cap.translated (0.0f, 1.5f), 2.0f);
-    g.setColour (slider.isMouseButtonDown() ? Theme::keyCream.darker (0.15f) : Theme::keyCream);
+    // P-LOCK: an orange cap when the value is locked for the selected note
+    const bool locked = static_cast<bool> (slider.getProperties()[kLockedProperty]);
+    const auto capColour = locked ? Theme::displayText : Theme::keyCream;
+    g.setColour (slider.isMouseButtonDown() ? capColour.darker (0.15f) : capColour);
     g.fillRoundedRectangle (cap, 2.0f);
     g.setColour (Theme::knobCap);
     g.fillRect (juce::Rectangle<float> (capWidth - 6.0f, 2.0f).withCentre (cap.getCentre()));

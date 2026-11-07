@@ -6,6 +6,7 @@
 #include "Dsp/BandAnalyzer.h"
 #include "Dsp/KickEngine.h"
 #include "SampleTabs.h"
+#include "NoteLocks.h"
 #include "VisualizerFeed.h"
 
 #include <array>
@@ -83,13 +84,38 @@ public:
     bool isModelSlotLoaded (int modelIndex) const;
     juce::String getModelSlotName (int modelIndex) const;
 
+    // P-LOCK: per-note variations (message thread). The locks used are those of the
+    // active saved tab when the Sample model plays a saved tab, otherwise the session's.
+    bool isNoteLockModeOn() const;
+    int getLastPlayedNote() const;   // -1 before the first note
+    int getNoteOnCount() const;      // Increases with every note played, to spot repeated notes
+    bool hasNoteLock (int note, int param) const;
+    float getNoteLock (int note, int param) const;
+    void setNoteLock (int note, int param, float value);
+    void clearNoteLock (int note, int param);
+    void clearNoteLocks (int note);
+    void clearAllNoteLocks();
+    int countNoteLocks (int note) const;
+
     juce::AudioProcessorValueTreeState& getValueTreeState();
 
     // Read by the editor's arc visualizer
     VisualizerFeed& getVisualizerFeed();
 
 private:
+    using SoundValues = std::array<float, NoteLocks::numParams>;
+
     KickControls readControls();
+    void applySoundValues (KickControls& controls, const SoundValues& values) const;
+    void startNote (int note, float velocity, const KickControls& baseControls);
+
+    bool locksFollowTab() const;
+    NoteLocks& editableLocks();
+    const NoteLocks& editableLocks() const;
+    void markLocksEdited();
+    void publishNoteLocks();
+    void flushTabLocks();   // Writes pending edits of the active saved tab's locks to disk
+    void loadTabLocks();
     std::shared_ptr<const KickSample> readMonoSample (juce::AudioFormatReader& reader) const;
     std::shared_ptr<const KickSample> readSampleFile (const juce::File& file);
     void publishActiveTab();
@@ -149,34 +175,30 @@ private:
     std::shared_ptr<const KickSample> builtInSample707Kick2;
     std::shared_ptr<const KickSample> builtInSampleLinnDrum;   // LinnDrum model: single kick
 
+    // Note locks: edited on the message thread, published as immutable copies under
+    // noteLockLock; the audio thread takes them with a try-lock. retainedNoteLocks keeps
+    // every published copy alive until the audio thread has let go of it.
+    NoteLocks sessionLocks;
+    NoteLocks tabLocks;
+    bool tabLocksDirty = false;
+    juce::SpinLock noteLockLock;
+    std::shared_ptr<const NoteLocks> publishedSessionLocks;
+    std::shared_ptr<const NoteLocks> publishedTabLocks;
+    std::shared_ptr<const NoteLocks> audioThreadSessionLocks;
+    std::shared_ptr<const NoteLocks> audioThreadTabLocks;
+    std::vector<std::shared_ptr<const NoteLocks>> retainedNoteLocks;
+    std::array<std::atomic<float>*, NoteLocks::numParams> soundParams {};
+    SoundValues baseSoundValues {};
+    std::atomic<int> lastPlayedNote { -1 };
+    std::atomic<int> noteOnCount { 0 };
+    std::atomic<float>* noteLocksParam = nullptr;
+
     std::atomic<float>* modelParam = nullptr;
-    std::atomic<float>* tuneParam = nullptr;
-    std::atomic<float>* decayParam = nullptr;
-    std::atomic<float>* clickParam = nullptr;
-    std::atomic<float>* toneParam = nullptr;
-    std::atomic<float>* driveParam = nullptr;
-    std::atomic<float>* levelParam = nullptr;
-    std::atomic<float>* compressParam = nullptr;
     std::atomic<float>* bpmParam = nullptr;
     std::atomic<float>* kick707MixParam = nullptr;
     std::atomic<float>* sampleBlendParam = nullptr;
     std::atomic<float>* keyTrackingParam = nullptr;
-    std::atomic<float>* ampAttackParam = nullptr;
-    std::atomic<float>* ampDecayParam = nullptr;
-    std::atomic<float>* ampSustainParam = nullptr;
-    std::atomic<float>* ampReleaseParam = nullptr;
-    std::atomic<float>* filterTypeParam = nullptr;
-    std::atomic<float>* filterFreqParam = nullptr;
-    std::atomic<float>* filterResoParam = nullptr;
-    std::atomic<float>* filterEnvParam = nullptr;
-    std::atomic<float>* filterAttackParam = nullptr;
-    std::atomic<float>* filterDecayParam = nullptr;
-    std::atomic<float>* filterSustainParam = nullptr;
-    std::atomic<float>* filterReleaseParam = nullptr;
-    std::atomic<float>* loopLengthParam = nullptr;
-    std::atomic<float>* loopReleaseParam = nullptr;
     std::atomic<float>* loopSyncParam = nullptr;
-    std::atomic<float>* loopDivisionParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksProcessor)
 };
