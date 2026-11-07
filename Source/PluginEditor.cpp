@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "Dsp/MultiFilter.h"
 
 #include <array>
 #include <cmath>
@@ -11,7 +12,7 @@ namespace
 {
     // Fixed layout of the "Silver" panel (see the FavKicks design canvas, proposal A).
     constexpr int kWidth = 760;
-    constexpr int kHeight = 590;
+    constexpr int kHeight = 608;
     constexpr int kMargin = 24;
     constexpr int kHeaderHeight = 64;
     constexpr int kStripeHeight = 6;
@@ -30,11 +31,11 @@ namespace
 
     // Knob groups: three rows of panels under the sample well
     constexpr int kGroupsY = 204;
-    constexpr int kGroupRowHeight = 118;
+    constexpr int kGroupRowHeight = 124;
     constexpr int kGroupRowGap = 8;
     constexpr int kGroupGap = 10;
     constexpr int kGroupPadding = 6;
-    constexpr int kGroupTitleHeight = 18;
+    constexpr int kGroupTitleHeight = 24;
     constexpr int kKnobLabelHeight = 16;
     constexpr int kKnobTextBoxHeight = 18;
     constexpr int kKnobTextBoxWidth = 84;
@@ -73,7 +74,16 @@ namespace
     };
 
     constexpr int kAmpEnvelopeFirstKnob = 7;
+    constexpr int kFilterFirstKnob = 11;
     constexpr int kFilterEnvelopeFirstKnob = 15;
+
+    // Small drawing in a group's title bar
+    enum class GroupPreview
+    {
+        none,
+        envelope,         // ADSR shape
+        filterResponse    // Frequency response of the filter
+    };
 
     struct KnobGroup
     {
@@ -81,16 +91,17 @@ namespace
         int row;
         int numSlots;
         std::array<int, 6> slots;           // Knob indices, or kKeyTrackSlot
-        int envelopeFirstKnob;              // -1: no envelope preview in the title bar
+        GroupPreview preview;
+        int previewFirstKnob;               // First knob the preview reads
     };
 
     const KnobGroup kKnobGroups[] =
     {
-        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, -1 },
-        { "EXTRAS",          1, 2, { 5, 6 },                          -1 },
-        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   kAmpEnvelopeFirstKnob },
-        { "FILTER",          2, 4, { 11, 12, 13, 14 },                -1 },
-        { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                kFilterEnvelopeFirstKnob }
+        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, GroupPreview::none,           -1 },
+        { "EXTRAS",          1, 2, { 5, 6 },                          GroupPreview::none,           -1 },
+        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelope,       kAmpEnvelopeFirstKnob },
+        { "FILTER",          2, 4, { 11, 12, 13, 14 },                GroupPreview::filterResponse, kFilterFirstKnob },
+        { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                GroupPreview::envelope,       kFilterEnvelopeFirstKnob }
     };
 
     // Panel bounds of every group, computed from the layout above
@@ -1015,9 +1026,67 @@ void FavKicksEditor::drawGroupPanels (juce::Graphics& g)
         g.setFont (Theme::boldFont (14.0f));
         g.drawText (group.title, title, juce::Justification::centredLeft);
 
-        if (group.envelopeFirstKnob >= 0)
-            drawEnvelopePreview (g, title.removeFromRight (58.0f).reduced (2.0f, 4.0f).translated (0.0f, 1.0f), group.envelopeFirstKnob);
+        if (group.preview == GroupPreview::envelope)
+            drawEnvelopePreview (g, title.removeFromRight (58.0f).reduced (2.0f, 4.0f).translated (0.0f, 1.0f), group.previewFirstKnob);
+        else if (group.preview == GroupPreview::filterResponse)
+            drawFilterPreview (g, title.removeFromRight (96.0f).reduced (2.0f, 2.0f).translated (0.0f, 1.0f), group.previewFirstKnob);
     }
+}
+
+void FavKicksEditor::drawFilterPreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const
+{
+    // Frequency response on a log axis from 20 Hz to 20 kHz. The cutoff is the knob
+    // position (filter envelope not included), so the drawing stays still while playing.
+    const auto value = [this, firstKnob] (int offset)
+    {
+        return static_cast<float> (knobs[static_cast<size_t> (firstKnob + offset)].slider.getValue());
+    };
+
+    const int type = juce::roundToInt (value (0));
+    const float cutoff = value (1);
+    const float resonance = value (2);
+
+    constexpr float minHz = 20.0f;
+    constexpr float maxHz = 20000.0f;
+    constexpr float topDb = 18.0f;
+    constexpr float bottomDb = -30.0f;
+
+    const auto dbToY = [&area] (float db)
+    {
+        const float clamped = juce::jlimit (bottomDb, topDb, db);
+        return juce::jmap (clamped, bottomDb, topDb, area.getBottom(), area.getY());
+    };
+
+    // 0 dB reference line
+    g.setColour (Theme::rule);
+    g.drawHorizontalLine (juce::roundToInt (dbToY (0.0f)), area.getX(), area.getRight());
+
+    juce::Path curve;
+    const int numPoints = juce::jmax (2, juce::roundToInt (area.getWidth()));
+    for (int i = 0; i < numPoints; ++i)
+    {
+        const float proportion = static_cast<float> (i) / static_cast<float> (numPoints - 1);
+        const float freq = minHz * std::pow (maxHz / minHz, proportion);
+        const float magnitude = MultiFilter::getMagnitude (type, cutoff, resonance, freq);
+        const float db = 20.0f * std::log10 (std::max (magnitude, 1.0e-5f));
+        const juce::Point<float> point (area.getX() + proportion * area.getWidth(), dbToY (db));
+
+        if (i == 0)
+            curve.startNewSubPath (point);
+        else
+            curve.lineTo (point);
+    }
+
+    // Light fill under the curve, then the curve itself
+    juce::Path fill (curve);
+    fill.lineTo (area.getRight(), area.getBottom());
+    fill.lineTo (area.getX(), area.getBottom());
+    fill.closeSubPath();
+    g.setColour (Theme::section.withAlpha (0.15f));
+    g.fillPath (fill);
+
+    g.setColour (Theme::section);
+    g.strokePath (curve, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void FavKicksEditor::drawEnvelopePreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const

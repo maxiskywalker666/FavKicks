@@ -21,6 +21,9 @@ public:
 
     static const char* getTypeName (int typeIndex);
 
+    // Linear gain at freqHz for the given settings (analog prototype, for displays).
+    static float getMagnitude (int typeIndex, float cutoffHz, float resonance, float freqHz);
+
     void prepare (double sampleRate);
     void reset();
 

@@ -59,6 +59,7 @@ private:
     // Knob groups (MACHINE, EXTRAS, AMP ENVELOPE, FILTER, FILTER ENVELOPE)
     void drawGroupPanels (juce::Graphics& g);
     void drawEnvelopePreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const;
+    void drawFilterPreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const;
     void layoutKnobGroups();
     void updateWellForModel (int modelIndex);
     void layoutWell (int modelIndex);

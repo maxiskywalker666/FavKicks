@@ -11,6 +11,12 @@ namespace
     constexpr float kMaxPeakGain = 4.0f;   // About +14 dB at full resonance
 
     const char* const kTypeNames[] = { "LP2", "LP1", "BP", "HP1", "HP2", "BS", "PK" };
+
+    float resonanceToQ (float resonance)
+    {
+        // Resonance on an exponential curve feels even across the knob.
+        return kMinQ * std::pow (kMaxQ / kMinQ, std::clamp (resonance, 0.0f, 1.0f));
+    }
 }
 
 const char* MultiFilter::getTypeName (int typeIndex)
@@ -18,6 +24,34 @@ const char* MultiFilter::getTypeName (int typeIndex)
     if (typeIndex < 0 || typeIndex >= static_cast<int> (Type::Count))
         return "";
     return kTypeNames[typeIndex];
+}
+
+float MultiFilter::getMagnitude (int typeIndex, float cutoffHz, float resonance, float freqHz)
+{
+    const float w = freqHz / std::max (cutoffHz, 1.0f);
+    const float k = 1.0f / resonanceToQ (resonance);
+
+    // Second-order sections share the denominator s^2 + k s + 1 with s = jw.
+    const float realPart = 1.0f - w * w;
+    const float denominator = std::sqrt (realPart * realPart + k * k * w * w);
+    const float onePoleDenominator = std::sqrt (1.0f + w * w);
+
+    switch (static_cast<Type> (typeIndex))
+    {
+        case Type::LP2: return 1.0f / denominator;
+        case Type::HP2: return w * w / denominator;
+        case Type::BP:  return k * w / denominator;
+        case Type::BS:  return std::abs (realPart) / denominator;
+        case Type::PK:
+        {
+            const float imagPart = k * w * (1.0f + kMaxPeakGain * std::clamp (resonance, 0.0f, 1.0f));
+            return std::sqrt (realPart * realPart + imagPart * imagPart) / denominator;
+        }
+        case Type::LP1: return 1.0f / onePoleDenominator;
+        case Type::HP1: return w / onePoleDenominator;
+        case Type::Count:
+        default:        return 1.0f;
+    }
 }
 
 void MultiFilter::prepare (double newSampleRate)
@@ -43,8 +77,7 @@ void MultiFilter::setCutoff (float cutoffHz, float resonance)
     cutoffHz = std::clamp (cutoffHz, 16.0f, maxCutoff);
     resonance = std::clamp (resonance, 0.0f, 1.0f);
 
-    // Resonance on an exponential curve feels even across the knob.
-    const float q = kMinQ * std::pow (kMaxQ / kMinQ, resonance);
+    const float q = resonanceToQ (resonance);
     g = static_cast<float> (std::tan (kPi * cutoffHz / sampleRate));
     k = 1.0f / q;
     a1 = 1.0f / (1.0f + g * (g + k));
