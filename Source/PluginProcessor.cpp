@@ -45,6 +45,8 @@ FavKicksProcessor::FavKicksProcessor()
     filterReleaseParam = parameters.getRawParameterValue (ParamIds::filterRelease);
     loopLengthParam = parameters.getRawParameterValue (ParamIds::loopLength);
     loopReleaseParam = parameters.getRawParameterValue (ParamIds::loopRelease);
+    loopSyncParam = parameters.getRawParameterValue (ParamIds::loopSync);
+    loopDivisionParam = parameters.getRawParameterValue (ParamIds::loopDivision);
     compressParam = parameters.getRawParameterValue (ParamIds::compress);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
     parameters.addParameterListener (ParamIds::bpm, this);
@@ -109,8 +111,18 @@ KickControls FavKicksProcessor::readControls()
     c.filterEnvAmount = filterEnvParam->load();
     c.filterEnvelope = { filterAttackParam->load(), filterDecayParam->load(), filterSustainParam->load(), filterReleaseParam->load() };
 
-    const float loopMs = loopLengthParam->load();
-    c.loopLengthMs = loopMs >= ParamIds::loopLengthOffMs - 0.05f ? 0.0f : loopMs;
+    if (loopSyncParam->load() > 0.5f)
+    {
+        // Synced: a note division of the tempo in use
+        const int division = juce::roundToInt (loopDivisionParam->load());
+        const double bpm = juce::jlimit (20.0, 400.0, static_cast<double> (getCurrentTempo()));
+        c.loopLengthMs = static_cast<float> (LoopDivisions::getBeats (division) * 60000.0 / bpm);
+    }
+    else
+    {
+        const float loopMs = loopLengthParam->load();
+        c.loopLengthMs = loopMs >= ParamIds::loopLengthOffMs - 0.05f ? 0.0f : loopMs;
+    }
     const float loopReleaseMs = loopReleaseParam->load();
     c.loopReleaseMs = loopReleaseMs >= ParamIds::loopReleaseOffMs - 0.05f ? 0.0f : loopReleaseMs;
 

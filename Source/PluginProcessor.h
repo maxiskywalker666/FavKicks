@@ -175,6 +175,8 @@ private:
     std::atomic<float>* filterReleaseParam = nullptr;
     std::atomic<float>* loopLengthParam = nullptr;
     std::atomic<float>* loopReleaseParam = nullptr;
+    std::atomic<float>* loopSyncParam = nullptr;
+    std::atomic<float>* loopDivisionParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksProcessor)
 };

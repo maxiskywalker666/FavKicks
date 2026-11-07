@@ -31,7 +31,9 @@ namespace ParamIds
     inline constexpr const char* filterRelease = "filterRelease";
     inline constexpr const char* loopLength = "loopLength";
     inline constexpr const char* loopRelease = "loopRelease";
-    inline constexpr float loopLengthOffMs = 4000.0f;    // Loop knob fully clockwise: loop off
+    inline constexpr const char* loopSync = "loopSync";
+    inline constexpr const char* loopDivision = "loopDivision";
+    inline constexpr float loopLengthOffMs = 670.0f;     // Loop knob fully clockwise: loop off (just above 1/4 at 90 BPM)
     inline constexpr float loopReleaseOffMs = 10000.0f;  // Loop release at the top: no fade (infinite)
     inline constexpr const char* bpm = "bpm";
     inline constexpr const char* kick707Mix = "kick707Mix";
@@ -47,6 +49,16 @@ namespace ParamIds
     // Blend parameter of a model, or nullptr if the model has no sample slot.
     const char* blendParamForModel (int modelIndex);
     inline constexpr const char* keyTracking = "keyTracking";
+}
+
+// Note divisions of the synced loop, shortest first. The last choice is "off".
+namespace LoopDivisions
+{
+    int getNumChoices();                    // Divisions plus "off"
+    int getOffIndex();
+    const char* getName (int index);
+    double getBeats (int index);            // Length in quarter notes
+    int findNearest (double lengthMs, double bpm);   // Nearest division to a free length (never "off")
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

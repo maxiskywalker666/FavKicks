@@ -8,7 +8,6 @@
 #include "UI/ModelKeyButton.h"
 #include "UI/TempoSlider.h"
 #include "UI/ArcVisualizer.h"
-#include "UI/DivisionSlider.h"
 
 #include <array>
 #include <memory>
@@ -39,7 +38,7 @@ public:
 private:
     struct Knob
     {
-        DivisionSlider slider;   // Plain slider unless given a tempo source
+        juce::Slider slider;
         juce::Label label;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
@@ -136,6 +135,12 @@ private:
     bool hitButtonHeld = false;
 
     std::array<Knob, kNumKnobs> knobs;
+
+    // LOOP: the loop knob shows Loop (ms) or Loop Division (synced), switched by loopSyncButton.
+    juce::TextButton loopSyncButton { "Sync" };
+    bool loopKnobSynced = false;
+    void updateLoopMode();
+    void setLoopSync (bool shouldSync);   // Converts the length so the loop does not jump
     juce::Rectangle<int> envelopeScreenBounds;   // AMP ENVELOPE screen, set in layoutKnobGroups
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksEditor)

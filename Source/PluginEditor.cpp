@@ -296,8 +296,11 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
         if (kKnobInfos[i].fader)
             knobs[i].slider.setSliderStyle (juce::Slider::LinearVertical);
 
-    // Loop length shows and snaps to note divisions of the current tempo (Shift + drag).
-    knobs[static_cast<size_t> (kLoopKnob)].slider.setTempoSource ([this] { return static_cast<double> (kickProcessor.getCurrentTempo()); });
+    loopSyncButton.getProperties().set (kCompactButtonProperty, true);
+    loopSyncButton.setTooltip ("Sync the loop to the tempo");
+    loopSyncButton.onClick = [this] { setLoopSync (! loopKnobSynced); };
+    addAndMakeVisible (loopSyncButton);
+    updateLoopMode();
 
     // Components above were created after the model keys: apply the well layout for the current model now.
     updateWellForModel (juce::roundToInt (state.getRawParameterValue (ParamIds::model)->load()));
@@ -855,7 +858,10 @@ void FavKicksEditor::selectSampleModel()
 void FavKicksEditor::timerCallback()
 {
     updateTempoDisplay();
-    knobs[static_cast<size_t> (kLoopKnob)].slider.refreshForTempo();
+    // Loop sync changed by the host or a preset (the knobs exist once their attachments do)
+    if (knobs[static_cast<size_t> (kLoopKnob)].attachment != nullptr
+        && (kickProcessor.getValueTreeState().getRawParameterValue (ParamIds::loopSync)->load() > 0.5f) != loopKnobSynced)
+        updateLoopMode();
 
     // Keeps file names in sync, including when a session restores samples.
     const int model = getCurrentModel();
@@ -994,6 +1000,74 @@ void FavKicksEditor::resized()
     layoutKnobGroups();
 }
 
+void FavKicksEditor::updateLoopMode()
+{
+    auto& state = kickProcessor.getValueTreeState();
+    loopKnobSynced = state.getRawParameterValue (ParamIds::loopSync)->load() > 0.5f;
+
+    // Re-attach the loop knob to the parameter of the current mode.
+    auto& knob = knobs[static_cast<size_t> (kLoopKnob)];
+    const char* paramId = loopKnobSynced ? ParamIds::loopDivision : ParamIds::loopLength;
+    knob.attachment.reset();
+
+    // Give the slider the new range and value first: otherwise the old value, clamped
+    // to the new range, would be written to the parameter when the attachment connects.
+    if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (state.getParameter (paramId)))
+    {
+        const auto& range = param->getNormalisableRange();
+        knob.slider.setNormalisableRange ({ static_cast<double> (range.start), static_cast<double> (range.end),
+                                            static_cast<double> (range.interval), static_cast<double> (range.skew) });
+        knob.slider.setValue (static_cast<double> (param->convertFrom0to1 (param->getValue())), juce::dontSendNotification);
+    }
+
+    knob.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramId, knob.slider);
+    if (auto* param = state.getParameter (paramId))
+        knob.slider.setDoubleClickReturnValue (true, static_cast<double> (param->convertFrom0to1 (param->getDefaultValue())));
+    knob.slider.getProperties().set (kStepMarksProperty, loopKnobSynced);
+    knob.slider.repaint();
+
+    loopSyncButton.setColour (juce::TextButton::buttonColourId, loopKnobSynced ? Theme::displayText : juce::Colours::transparentBlack);
+    loopSyncButton.setColour (juce::TextButton::textColourOffId, loopKnobSynced ? Theme::keyText : Theme::section);
+}
+
+void FavKicksEditor::setLoopSync (bool shouldSync)
+{
+    auto& state = kickProcessor.getValueTreeState();
+    const double bpm = juce::jlimit (20.0, 400.0, static_cast<double> (kickProcessor.getCurrentTempo()));
+
+    const auto setParam = [&state] (const char* id, float value)
+    {
+        if (auto* param = state.getParameter (id))
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 (value));
+            param->endChangeGesture();
+        }
+    };
+
+    if (shouldSync)
+    {
+        // Free length -> nearest division (off stays off)
+        const float lengthMs = state.getRawParameterValue (ParamIds::loopLength)->load();
+        const bool isOff = lengthMs >= ParamIds::loopLengthOffMs - 0.05f;
+        const int division = isOff ? LoopDivisions::getOffIndex() : LoopDivisions::findNearest (lengthMs, bpm);
+        setParam (ParamIds::loopDivision, static_cast<float> (division));
+    }
+    else
+    {
+        // Division -> the same length in ms (off stays off)
+        const int division = juce::roundToInt (state.getRawParameterValue (ParamIds::loopDivision)->load());
+        const bool isOff = division >= LoopDivisions::getOffIndex();
+        const float lengthMs = isOff ? ParamIds::loopLengthOffMs
+                                     : juce::jlimit (5.0f, ParamIds::loopLengthOffMs - 1.0f,
+                                                     static_cast<float> (LoopDivisions::getBeats (division) * 60000.0 / bpm));
+        setParam (ParamIds::loopLength, lengthMs);
+    }
+
+    setParam (ParamIds::loopSync, shouldSync ? 1.0f : 0.0f);
+    updateLoopMode();
+}
+
 void FavKicksEditor::layoutKnobGroups()
 {
     const auto groupBounds = computeGroupBounds();
@@ -1002,6 +1076,11 @@ void FavKicksEditor::layoutKnobGroups()
     {
         const auto& group = kKnobGroups[g];
         auto area = groupBounds[g].reduced (kGroupPadding, 0);
+
+        // LOOP: sync button at the right of the title strip
+        if (group.previewFirstKnob < 0 && group.numSlots > 0 && group.slots[0] == kLoopKnob)
+            loopSyncButton.setBounds (groupBounds[g].getRight() - 10 - 46, groupBounds[g].getY() + 4, 46, kGroupTitleHeight - 4);
+
         area.removeFromTop (kGroupTitleHeight);
         area.removeFromBottom (4);
 

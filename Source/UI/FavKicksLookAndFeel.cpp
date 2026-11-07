@@ -30,21 +30,40 @@ FavKicksLookAndFeel::FavKicksLookAndFeel()
 
 void FavKicksLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
-                                           juce::Slider&)
+                                           juce::Slider& slider)
 {
     const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat();
     const float diameter = juce::jmin (bounds.getWidth(), bounds.getHeight());
     const auto centre = bounds.getCentre();
 
-    // Scale ticks printed on the panel
+    // Scale printed on the panel: dots, or a radial mark per step on stepped knobs
     const float tickRadius = diameter * 0.5f - 2.0f;
-    g.setColour (Theme::knobTick);
-    for (int i = 0; i < kNumTicks; ++i)
+    const double interval = slider.getInterval();
+    const int numSteps = interval > 0.0 ? juce::roundToInt ((slider.getMaximum() - slider.getMinimum()) / interval) + 1 : 0;
+    const bool stepMarks = static_cast<bool> (slider.getProperties()[kStepMarksProperty]) && numSteps >= 2 && numSteps <= 32;
+
+    if (stepMarks)
     {
-        const float t = static_cast<float> (i) / static_cast<float> (kNumTicks - 1);
-        const float angle = rotaryStartAngle + t * (rotaryEndAngle - rotaryStartAngle);
-        const auto tick = centre.getPointOnCircumference (tickRadius, angle);
-        g.fillEllipse (tick.x - 1.5f, tick.y - 1.5f, 3.0f, 3.0f);
+        g.setColour (Theme::label);
+        for (int i = 0; i < numSteps; ++i)
+        {
+            const float t = static_cast<float> (i) / static_cast<float> (numSteps - 1);
+            const float angle = rotaryStartAngle + t * (rotaryEndAngle - rotaryStartAngle);
+            const auto inner = centre.getPointOnCircumference (tickRadius - 4.0f, angle);
+            const auto outer = centre.getPointOnCircumference (tickRadius + 1.5f, angle);
+            g.drawLine ({ inner, outer }, 2.0f);
+        }
+    }
+    else
+    {
+        g.setColour (Theme::knobTick);
+        for (int i = 0; i < kNumTicks; ++i)
+        {
+            const float t = static_cast<float> (i) / static_cast<float> (kNumTicks - 1);
+            const float angle = rotaryStartAngle + t * (rotaryEndAngle - rotaryStartAngle);
+            const auto tick = centre.getPointOnCircumference (tickRadius, angle);
+            g.fillEllipse (tick.x - 1.5f, tick.y - 1.5f, 3.0f, 3.0f);
+        }
     }
 
     // Skirt and cap

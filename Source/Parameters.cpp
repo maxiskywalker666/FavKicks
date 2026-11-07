@@ -1,5 +1,7 @@
 #include "Parameters.h"
 
+#include <cmath>
+
 #include "Dsp/KickModels.h"
 #include "Dsp/MultiFilter.h"
 
@@ -110,6 +112,61 @@ namespace
     }
 }
 
+namespace
+{
+    struct LoopDivisionSpec
+    {
+        const char* name;
+        double beats;
+    };
+
+    const LoopDivisionSpec kLoopDivisions[] =
+    {
+        { "1/128", 0.03125 }, { "1/64", 0.0625 }, { "1/32", 0.125 },
+        { "1/16", 0.25 }, { "1/8", 0.5 }, { "1/4", 1.0 }
+    };
+
+    constexpr int kNumLoopDivisions = static_cast<int> (sizeof (kLoopDivisions) / sizeof (kLoopDivisions[0]));
+}
+
+int LoopDivisions::getNumChoices()
+{
+    return kNumLoopDivisions + 1;
+}
+
+int LoopDivisions::getOffIndex()
+{
+    return kNumLoopDivisions;
+}
+
+const char* LoopDivisions::getName (int index)
+{
+    return (index >= 0 && index < kNumLoopDivisions) ? kLoopDivisions[index].name : "off";
+}
+
+double LoopDivisions::getBeats (int index)
+{
+    return (index >= 0 && index < kNumLoopDivisions) ? kLoopDivisions[index].beats : 0.0;
+}
+
+int LoopDivisions::findNearest (double lengthMs, double bpm)
+{
+    // Compared on a log scale: halving the length is the same step everywhere.
+    const double beats = lengthMs * bpm / 60000.0;
+    int best = 0;
+    double bestDistance = 1.0e9;
+    for (int i = 0; i < kNumLoopDivisions; ++i)
+    {
+        const double distance = std::abs (std::log2 (beats / kLoopDivisions[i].beats));
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best = i;
+        }
+    }
+    return best;
+}
+
 const char* ParamIds::blendParamForModel (int modelIndex)
 {
     switch (static_cast<KickModelId> (modelIndex))
@@ -198,7 +255,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     // Loop: restart the kick every n ms (top of the range = off), repeats fade over Loop Release
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::loopLength, 1 }, "Loop",
-        timeRange (5.0f, ParamIds::loopLengthOffMs, 140.0f), ParamIds::loopLengthOffMs,
+        timeRange (5.0f, ParamIds::loopLengthOffMs, 80.0f), ParamIds::loopLengthOffMs,
         juce::AudioParameterFloatAttributes()
             .withLabel ("ms")
             .withStringFromValueFunction ([] (float ms, int)
@@ -214,6 +271,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                 const float value = parseNumber (text);
                 return text.containsIgnoreCase ("ms") || ! text.containsIgnoreCase ("s") ? value : value * 1000.0f;
             })));
+    // Synced loop: the length is a note division of the current tempo instead of Loop (ms)
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::loopSync, 1 }, "Loop Sync", false));
+    StringArray loopDivisionNames;
+    for (int i = 0; i < LoopDivisions::getNumChoices(); ++i)
+        loopDivisionNames.add (LoopDivisions::getName (i));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIds::loopDivision, 1 }, "Loop Division",
+        loopDivisionNames, LoopDivisions::getOffIndex()));
+
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::loopRelease, 1 }, "Loop Release",
         timeRange (10.0f, ParamIds::loopReleaseOffMs, 800.0f), 1000.0f,
         juce::AudioParameterFloatAttributes()

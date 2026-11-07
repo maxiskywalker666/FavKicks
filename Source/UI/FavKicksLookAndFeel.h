@@ -5,6 +5,9 @@
 // Set this component property to true on a filled TextButton to keep the regular font size.
 inline constexpr const char* kCompactButtonProperty = "favkicksCompact";
 
+// Set to true on a stepped rotary slider: radial marks at each step replace the scale dots.
+inline constexpr const char* kStepMarksProperty = "favkicksStepMarks";
+
 // Draws knobs, buttons and toggles in the vintage "Silver" style.
 class FavKicksLookAndFeel : public juce::LookAndFeel_V4
 {
