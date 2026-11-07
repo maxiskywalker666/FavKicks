@@ -1057,10 +1057,6 @@ void FavKicksEditor::drawFilterPreview (juce::Graphics& g, juce::Rectangle<float
         return juce::jmap (clamped, bottomDb, topDb, area.getBottom(), area.getY());
     };
 
-    // 0 dB reference line
-    g.setColour (Theme::rule);
-    g.drawHorizontalLine (juce::roundToInt (dbToY (0.0f)), area.getX(), area.getRight());
-
     juce::Path curve;
     const int numPoints = juce::jmax (2, juce::roundToInt (area.getWidth()));
     for (int i = 0; i < numPoints; ++i)
@@ -1076,14 +1072,6 @@ void FavKicksEditor::drawFilterPreview (juce::Graphics& g, juce::Rectangle<float
         else
             curve.lineTo (point);
     }
-
-    // Light fill under the curve, then the curve itself
-    juce::Path fill (curve);
-    fill.lineTo (area.getRight(), area.getBottom());
-    fill.lineTo (area.getX(), area.getBottom());
-    fill.closeSubPath();
-    g.setColour (Theme::section.withAlpha (0.15f));
-    g.fillPath (fill);
 
     g.setColour (Theme::section);
     g.strokePath (curve, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
