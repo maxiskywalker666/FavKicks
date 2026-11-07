@@ -43,7 +43,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
-    static constexpr int kNumKnobs = 10;
+    static constexpr int kNumKnobs = 19;
     static constexpr int kNumModels = 6;
 
     void setUpKnob (Knob& knob, const char* paramId, const juce::String& title);
@@ -55,6 +55,11 @@ private:
     void timerCallback() override;
     void updatePlayButton();
     void updateTempoDisplay();
+
+    // Knob groups (MACHINE, EXTRAS, AMP ENVELOPE, FILTER, FILTER ENVELOPE)
+    void drawGroupPanels (juce::Graphics& g);
+    void drawEnvelopePreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const;
+    void layoutKnobGroups();
     void updateWellForModel (int modelIndex);
     void layoutWell (int modelIndex);
     void attachBlendSlider (const char* paramId);
@@ -124,6 +129,7 @@ private:
     const char* attachedBlendParam = nullptr;
     bool fileDragHover = false;
     bool hitKeyHeld = false;
+    bool hitButtonHeld = false;
 
     std::array<Knob, kNumKnobs> knobs;
 

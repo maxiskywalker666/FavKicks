@@ -13,6 +13,7 @@ public:
     void prepare (double sampleRate);
     void setControls (const KickControls& newControls);
     void noteOn (int midiNote, float velocity);
+    void noteOff (int midiNote);
     void allNotesOff();
 
     // Adds mono output into the buffer.

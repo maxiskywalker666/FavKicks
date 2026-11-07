@@ -43,6 +43,8 @@ target_sources(FavKicks PRIVATE
     Source/SampleTabs.cpp
     Source/Dsp/DspUtils.cpp
     Source/Dsp/KickModels.cpp
+    Source/Dsp/Envelope.cpp
+    Source/Dsp/MultiFilter.cpp
     Source/Dsp/KickVoice.cpp
     Source/Dsp/KickEngine.cpp
     Source/Dsp/KickCompressor.cpp
@@ -92,6 +94,8 @@ add_executable(RenderKicks
     Source/Dsp/DspUtils.cpp
     Source/Dsp/KickCompressor.cpp
     Source/Dsp/KickModels.cpp
+    Source/Dsp/Envelope.cpp
+    Source/Dsp/MultiFilter.cpp
     Source/Dsp/KickVoice.cpp
     Source/Dsp/KickEngine.cpp
 )

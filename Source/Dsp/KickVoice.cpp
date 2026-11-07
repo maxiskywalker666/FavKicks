@@ -12,6 +12,8 @@ namespace
     constexpr float kFastReleaseMs = 1.5f;         // Fade used when the voice is stolen
     constexpr int kReferenceNote = 36;             // C1: no pitch change with key tracking
     constexpr float kToneBypassHz = 19000.0f;      // Tone cutoffs at or above this skip the filter
+    constexpr float kFilterEnvOctaves = 6.0f;      // Filter envelope depth at +/-1
+    constexpr int kFilterUpdateInterval = 4;       // Samples between filter coefficient updates
 
     float dbToGain (float db)
     {
@@ -42,6 +44,9 @@ void KickVoice::prepare (double newSampleRate)
     toneFilter.prepare (sampleRate);
     clickHighpass.prepare (sampleRate);
     compressor.prepare (sampleRate);
+    filter.prepare (sampleRate);
+    filterEnvelope.prepare (sampleRate);
+    ampEnvelope.prepare (sampleRate);
     releaseCoeff = exponentialDecayCoeff (kFastReleaseMs, sampleRate);
     active = false;
 }
@@ -99,6 +104,23 @@ void KickVoice::trigger (const KickControls& controls, float velocity, int midiN
     // Compression happens before level and velocity, so it sounds the same at any level.
     compressor.setAmount (controls.compressAmount);
     compressor.reset();
+
+    // Filter: a fully open low-pass without envelope is skipped (keeps the default sound exact).
+    const auto type = static_cast<MultiFilter::Type> (std::clamp (controls.filterType, 0, static_cast<int> (MultiFilter::Type::Count) - 1));
+    const bool isLowPass = type == MultiFilter::Type::LP2 || type == MultiFilter::Type::LP1;
+    filterEnabled = ! (isLowPass && controls.filterCutoffHz >= kToneBypassHz && std::abs (controls.filterEnvAmount) < 1.0e-3f);
+    filterCutoffHz = controls.filterCutoffHz;
+    filterResonance = controls.filterResonance;
+    filterEnvOctaves = controls.filterEnvAmount * kFilterEnvOctaves;
+    filterUpdateCounter = 0;
+    filter.setType (type);
+    filter.reset();
+    filterEnvelope.setSettings (controls.filterEnvelope);
+    filterEnvelope.noteOn();
+
+    ampEnvelope.setSettings (controls.ampEnvelope);
+    ampEnvelope.noteOn();
+    playingNote = midiNote;
 
     // Level and velocity
     const float velocityGain = 1.0f - controls.velocitySensitivity * (1.0f - std::clamp (velocity, 0.0f, 1.0f));
@@ -225,6 +247,15 @@ bool KickVoice::setUpSampleBody (const KickModelSpec& spec, const KickControls& 
     return true;
 }
 
+void KickVoice::noteOff (int note)
+{
+    if (active && note == playingNote)
+    {
+        ampEnvelope.noteOff();
+        filterEnvelope.noteOff();
+    }
+}
+
 void KickVoice::beginFastRelease()
 {
     if (active)
@@ -337,6 +368,19 @@ float KickVoice::renderSample()
     }
 
     x = compressor.process (x);
+
+    if (filterEnabled)
+    {
+        const float envelope = filterEnvelope.next();
+        if (filterUpdateCounter-- <= 0)
+        {
+            filterUpdateCounter = kFilterUpdateInterval - 1;
+            filter.setCutoff (filterCutoffHz * std::exp2 (filterEnvOctaves * envelope), filterResonance);
+        }
+        x = filter.process (x);
+    }
+
+    x *= ampEnvelope.next();
     x *= outputGain;
 
     // Voice stealing fade
@@ -350,7 +394,7 @@ float KickVoice::renderSample()
 
     const bool bodyDone = sampleMode ? (sampleFinished || ampEnv < kSilenceThreshold)
                                      : (ampEnv < kSilenceThreshold && (layer == nullptr || layerFinished));
-    if (bodyDone && clickEnv < kSilenceThreshold)
+    if ((bodyDone && clickEnv < kSilenceThreshold) || ! ampEnvelope.isActive())
         active = false;
 
     return x;

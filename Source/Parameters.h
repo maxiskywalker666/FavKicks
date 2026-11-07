@@ -8,14 +8,27 @@ namespace ParamIds
     inline constexpr const char* model = "model";
     inline constexpr const char* tune = "tune";
     inline constexpr const char* decay = "decay";
-    inline constexpr const char* pitchAmount = "pitchAmount";
-    inline constexpr const char* pitchDecay = "pitchDecay";
     inline constexpr const char* click = "click";
     inline constexpr const char* tone = "tone";
     inline constexpr const char* drive = "drive";
     inline constexpr const char* level = "level";
-    inline constexpr const char* velocity = "velocity";
     inline constexpr const char* compress = "compress";
+
+    // Amp envelope (gate = note length)
+    inline constexpr const char* ampAttack = "ampAttack";
+    inline constexpr const char* ampDecay = "ampDecay";
+    inline constexpr const char* ampSustain = "ampSustain";
+    inline constexpr const char* ampRelease = "ampRelease";
+
+    // Multimode filter and its envelope
+    inline constexpr const char* filterType = "filterType";
+    inline constexpr const char* filterFreq = "filterFreq";
+    inline constexpr const char* filterReso = "filterReso";
+    inline constexpr const char* filterEnv = "filterEnv";
+    inline constexpr const char* filterAttack = "filterAttack";
+    inline constexpr const char* filterDecay = "filterDecay";
+    inline constexpr const char* filterSustain = "filterSustain";
+    inline constexpr const char* filterRelease = "filterRelease";
     inline constexpr const char* bpm = "bpm";
     inline constexpr const char* kick707Mix = "kick707Mix";
 

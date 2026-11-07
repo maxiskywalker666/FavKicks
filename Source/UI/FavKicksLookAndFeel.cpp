@@ -174,13 +174,15 @@ void FavKicksLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButto
     if (bounds.getHeight() >= 48.0f)
     {
         // Tall toggle (in a knob row): title on top like the knob labels, larger box below.
-        const auto titleArea = bounds.withHeight (20.0f);
-        g.setFont (Theme::labelFont (16.0f));
+        // Same layout as a knob slot: label strip, control, value strip at the bottom.
+        const auto titleArea = bounds.withHeight (16.0f);
+        const auto valueArea = bounds.withTop (bounds.getBottom() - 18.0f);
+        g.setFont (Theme::labelFont (15.0f));
         g.setColour (Theme::label);
         g.drawText (button.getButtonText().toUpperCase(), titleArea, juce::Justification::centred);
 
         const float bigBox = 28.0f;
-        const auto box = juce::Rectangle<float> (bigBox, bigBox).withCentre ({ bounds.getCentreX(), titleArea.getBottom() + 46.0f });
+        const auto box = juce::Rectangle<float> (bigBox, bigBox).withCentre ({ bounds.getCentreX(), (titleArea.getBottom() + valueArea.getY()) * 0.5f });
         g.setColour (Theme::knobCap);
         g.drawRoundedRectangle (box, 4.0f, isMouseOverButton ? 2.5f : 2.0f);
         if (button.getToggleState())
@@ -191,7 +193,7 @@ void FavKicksLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButto
 
         g.setFont (Theme::monoFont (14.0f));
         g.setColour (Theme::value);
-        g.drawText (button.getToggleState() ? "on" : "off", bounds.withTop (box.getBottom() + 22.0f).withHeight (20.0f),
+        g.drawText (button.getToggleState() ? "on" : "off", valueArea,
                     juce::Justification::centred);
         return;
     }

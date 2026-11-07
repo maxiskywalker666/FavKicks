@@ -44,8 +44,10 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Called from the editor's audition button.
+    // Called from the editor's audition button and the H key: press plays a note,
+    // release ends it (the gate of the envelopes).
     void requestAuditionHit();
+    void requestAuditionRelease();
 
     // Built-in player: one kick per beat (4/4) at the BPM parameter, independent of the host.
     void setPlayerRunning (bool shouldRun);
@@ -106,6 +108,8 @@ private:
     juce::AudioProcessorValueTreeState parameters;
     KickEngine engine;
     std::atomic<bool> auditionPending { false };
+    std::atomic<bool> auditionReleasePending { false };
+    double samplesUntilPlayerNoteOff = -1.0;   // Gate of the built-in player's notes
     VisualizerFeed visualizerFeed;
     BandAnalyzer bandAnalyzer;
 
@@ -144,18 +148,27 @@ private:
     std::atomic<float>* modelParam = nullptr;
     std::atomic<float>* tuneParam = nullptr;
     std::atomic<float>* decayParam = nullptr;
-    std::atomic<float>* pitchAmountParam = nullptr;
-    std::atomic<float>* pitchDecayParam = nullptr;
     std::atomic<float>* clickParam = nullptr;
     std::atomic<float>* toneParam = nullptr;
     std::atomic<float>* driveParam = nullptr;
     std::atomic<float>* levelParam = nullptr;
-    std::atomic<float>* velocityParam = nullptr;
     std::atomic<float>* compressParam = nullptr;
     std::atomic<float>* bpmParam = nullptr;
     std::atomic<float>* kick707MixParam = nullptr;
     std::atomic<float>* sampleBlendParam = nullptr;
     std::atomic<float>* keyTrackingParam = nullptr;
+    std::atomic<float>* ampAttackParam = nullptr;
+    std::atomic<float>* ampDecayParam = nullptr;
+    std::atomic<float>* ampSustainParam = nullptr;
+    std::atomic<float>* ampReleaseParam = nullptr;
+    std::atomic<float>* filterTypeParam = nullptr;
+    std::atomic<float>* filterFreqParam = nullptr;
+    std::atomic<float>* filterResoParam = nullptr;
+    std::atomic<float>* filterEnvParam = nullptr;
+    std::atomic<float>* filterAttackParam = nullptr;
+    std::atomic<float>* filterDecayParam = nullptr;
+    std::atomic<float>* filterSustainParam = nullptr;
+    std::atomic<float>* filterReleaseParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksProcessor)
 };

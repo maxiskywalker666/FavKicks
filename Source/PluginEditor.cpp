@@ -1,5 +1,9 @@
 #include "PluginEditor.h"
 
+#include <array>
+#include <cmath>
+#include <vector>
+
 #include "Parameters.h"
 #include "UI/Theme.h"
 
@@ -7,7 +11,7 @@ namespace
 {
     // Fixed layout of the "Silver" panel (see the FavKicks design canvas, proposal A).
     constexpr int kWidth = 760;
-    constexpr int kHeight = 500;
+    constexpr int kHeight = 590;
     constexpr int kMargin = 24;
     constexpr int kHeaderHeight = 64;
     constexpr int kStripeHeight = 6;
@@ -24,15 +28,17 @@ namespace
     constexpr int kWellY = 156;
     constexpr int kWellHeight = 40;
 
-    constexpr int kRow1Y = 204;
-    constexpr int kRow2Y = 352;
-    constexpr int kRowHeight = 132;
-    constexpr int kRuleY = 344;
-    constexpr int kSectionLabelWidth = 80;
-    constexpr int kKnobSlotWidth = 104;
-    constexpr int kKnobSlotGap = 6;
-    constexpr int kKnobLabelHeight = 20;
-    constexpr int kKnobTextBoxHeight = 20;
+    // Knob groups: three rows of panels under the sample well
+    constexpr int kGroupsY = 204;
+    constexpr int kGroupRowHeight = 118;
+    constexpr int kGroupRowGap = 8;
+    constexpr int kGroupGap = 10;
+    constexpr int kGroupPadding = 6;
+    constexpr int kGroupTitleHeight = 18;
+    constexpr int kKnobLabelHeight = 16;
+    constexpr int kKnobTextBoxHeight = 18;
+    constexpr int kKnobTextBoxWidth = 84;
+    constexpr int kKeyTrackSlot = -1;   // Marks the KEY TRACK toggle inside a group
 
     const char* const kAudioFileExtensions = "wav;aif;aiff;flac;mp3;ogg;m4a";
 
@@ -42,20 +48,87 @@ namespace
         const char* title;
     };
 
-    // First five: the controls found on the original machines. Last five: extras.
+    // Knob order matters: the groups below refer to these indices.
     const KnobInfo kKnobInfos[] =
     {
-        { ParamIds::tune,        "Tune" },
-        { ParamIds::decay,       "Decay" },
-        { ParamIds::click,       "Attack" },
-        { ParamIds::tone,        "Tone" },
-        { ParamIds::level,       "Level" },
-        { ParamIds::pitchAmount, "Pitch amt" },
-        { ParamIds::pitchDecay,  "Pitch decay" },
-        { ParamIds::drive,       "Drive" },
-        { ParamIds::velocity,    "Velocity" },
-        { ParamIds::compress,    "Compress" }
+        { ParamIds::tune,          "Tune" },       // 0  MACHINE
+        { ParamIds::decay,         "Decay" },      // 1
+        { ParamIds::click,         "Attack" },     // 2
+        { ParamIds::tone,          "Tone" },       // 3
+        { ParamIds::level,         "Level" },      // 4
+        { ParamIds::drive,         "Drive" },      // 5  EXTRAS
+        { ParamIds::compress,      "Compress" },   // 6
+        { ParamIds::ampAttack,     "Attack" },     // 7  AMP ENVELOPE
+        { ParamIds::ampDecay,      "Decay" },      // 8
+        { ParamIds::ampSustain,    "Sustain" },    // 9
+        { ParamIds::ampRelease,    "Release" },    // 10
+        { ParamIds::filterType,    "Type" },       // 11 FILTER
+        { ParamIds::filterFreq,    "Freq" },       // 12
+        { ParamIds::filterReso,    "Reso" },       // 13
+        { ParamIds::filterEnv,     "Env" },        // 14
+        { ParamIds::filterAttack,  "Attack" },     // 15 FILTER ENVELOPE
+        { ParamIds::filterDecay,   "Decay" },      // 16
+        { ParamIds::filterSustain, "Sustain" },    // 17
+        { ParamIds::filterRelease, "Release" }     // 18
     };
+
+    constexpr int kAmpEnvelopeFirstKnob = 7;
+    constexpr int kFilterEnvelopeFirstKnob = 15;
+
+    struct KnobGroup
+    {
+        const char* title;
+        int row;
+        int numSlots;
+        std::array<int, 6> slots;           // Knob indices, or kKeyTrackSlot
+        int envelopeFirstKnob;              // -1: no envelope preview in the title bar
+    };
+
+    const KnobGroup kKnobGroups[] =
+    {
+        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, -1 },
+        { "EXTRAS",          1, 2, { 5, 6 },                          -1 },
+        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   kAmpEnvelopeFirstKnob },
+        { "FILTER",          2, 4, { 11, 12, 13, 14 },                -1 },
+        { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                kFilterEnvelopeFirstKnob }
+    };
+
+    // Panel bounds of every group, computed from the layout above
+    std::vector<juce::Rectangle<int>> computeGroupBounds()
+    {
+        std::vector<juce::Rectangle<int>> bounds;
+        const int fullWidth = kWidth - 2 * kMargin;
+
+        for (int row = 0; row < 3; ++row)
+        {
+            int numGroups = 0;
+            int numSlots = 0;
+            for (const auto& group : kKnobGroups)
+                if (group.row == row)
+                {
+                    ++numGroups;
+                    numSlots += group.numSlots;
+                }
+
+            // Width shared by slot count so knobs line up within a row
+            const float slotWidth = static_cast<float> (fullWidth - kGroupGap * (numGroups - 1) - 2 * kGroupPadding * numGroups)
+                                  / static_cast<float> (numSlots);
+            float x = static_cast<float> (kMargin);
+            const int y = kGroupsY + row * (kGroupRowHeight + kGroupRowGap);
+
+            for (const auto& group : kKnobGroups)
+            {
+                if (group.row != row)
+                    continue;
+
+                const float width = slotWidth * static_cast<float> (group.numSlots) + 2.0f * kGroupPadding;
+                bounds.emplace_back (juce::roundToInt (x), y, juce::roundToInt (width), kGroupRowHeight);
+                x += width + static_cast<float> (kGroupGap);
+            }
+        }
+
+        return bounds;
+    }
 
     // Key colours in model order (808, 909, 606, CR-78, 707, Sample)
     const juce::Colour* const kKeyColours[] =
@@ -78,7 +151,16 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     hitButton.setColour (juce::TextButton::buttonColourId, Theme::accent);
     hitButton.setColour (juce::TextButton::textColourOffId, Theme::accentText);
-    hitButton.onClick = [this] { kickProcessor.requestAuditionHit(); };
+    // Press plays a note, release ends it (the envelopes see the gate).
+    hitButton.onStateChange = [this]
+    {
+        const bool down = hitButton.isDown();
+        if (down && ! hitButtonHeld)
+            kickProcessor.requestAuditionHit();
+        else if (! down && hitButtonHeld)
+            kickProcessor.requestAuditionRelease();
+        hitButtonHeld = down;
+    };
     addAndMakeVisible (hitButton);
 
     resetButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -224,7 +306,10 @@ bool FavKicksEditor::keyPressed (const juce::KeyPress& key)
 bool FavKicksEditor::keyStateChanged (bool isKeyDown)
 {
     if (! isKeyDown && hitKeyHeld && ! juce::KeyPress::isKeyCurrentlyDown ('h') && ! juce::KeyPress::isKeyCurrentlyDown ('H'))
+    {
         hitKeyHeld = false;
+        kickProcessor.requestAuditionRelease();
+    }
 
     return false;
 }
@@ -600,11 +685,11 @@ void FavKicksEditor::askAndDeleteTab (int tabIndex)
 void FavKicksEditor::setUpKnob (Knob& knob, const char* paramId, const juce::String& title)
 {
     knob.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    knob.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kKnobSlotWidth, kKnobTextBoxHeight);
+    knob.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kKnobTextBoxWidth, kKnobTextBoxHeight);
     addAndMakeVisible (knob.slider);
 
     knob.label.setText (title.toUpperCase(), juce::dontSendNotification);
-    knob.label.setFont (Theme::labelFont (16.0f));
+    knob.label.setFont (Theme::labelFont (15.0f));
     knob.label.setJustificationType (juce::Justification::centred);
     knob.label.setColour (juce::Label::textColourId, Theme::label);
     addAndMakeVisible (knob.label);
@@ -615,6 +700,9 @@ void FavKicksEditor::setUpKnob (Knob& knob, const char* paramId, const juce::Str
     // Double-click returns the knob to the model's original value.
     if (auto* param = state.getParameter (paramId))
         knob.slider.setDoubleClickReturnValue (true, static_cast<double> (param->convertFrom0to1 (param->getDefaultValue())));
+
+    // Envelope previews in the group titles follow their knobs.
+    knob.slider.onValueChange = [this] { repaint (0, kGroupsY, kWidth, getHeight() - kGroupsY); };
 }
 
 void FavKicksEditor::resetToModelDefaults()
@@ -841,14 +929,7 @@ void FavKicksEditor::paint (juce::Graphics& g)
     g.setColour (Theme::well);
     g.fillRoundedRectangle (juce::Rectangle<int> (kMargin, kWellY, kWidth - 2 * kMargin, kWellHeight).toFloat(), 4.0f);
 
-    // Section labels and separator
-    g.setColour (Theme::section);
-    g.setFont (Theme::boldFont (16.0f));
-    g.drawText ("MACHINE", kMargin, kRow1Y, kSectionLabelWidth, kRowHeight, juce::Justification::centredLeft);
-    g.drawText ("EXTRAS", kMargin, kRow2Y, kSectionLabelWidth, kRowHeight, juce::Justification::centredLeft);
-
-    g.setColour (Theme::rule);
-    g.fillRect (kMargin, kRuleY, kWidth - 2 * kMargin, 1);
+    drawGroupPanels (g);
 
     // Highlight the whole window while an audio file is dragged over it.
     if (fileDragHover)
@@ -874,27 +955,100 @@ void FavKicksEditor::resized()
     const int visualizerRight = bpmSlider.getX() - 54 - 10;   // Room for the "BPM" caption or the SYNC button
     arcVisualizer.setBounds (visualizerX, 14, juce::jmax (40, visualizerRight - visualizerX), 36);
 
-    // Key row (scrollable) and key tracking, which sits at the end of the MACHINE row
+    // Key row (scrollable)
     layoutKeys();
-    keyTrackingButton.setBounds (kMargin + kSectionLabelWidth + 5 * (kKnobSlotWidth + kKnobSlotGap), kRow1Y,
-                                 kWidth - kMargin - (kMargin + kSectionLabelWidth + 5 * (kKnobSlotWidth + kKnobSlotGap)),
-                                 kRowHeight);
 
     layoutWell (getCurrentModel());
 
-    // Knob rows
-    auto layoutRow = [this] (int rowY, size_t first, size_t count)
+    layoutKnobGroups();
+}
+
+void FavKicksEditor::layoutKnobGroups()
+{
+    const auto groupBounds = computeGroupBounds();
+
+    for (size_t g = 0; g < groupBounds.size(); ++g)
     {
-        int x = kMargin + kSectionLabelWidth;
-        for (size_t i = first; i < first + count; ++i)
+        const auto& group = kKnobGroups[g];
+        auto area = groupBounds[g].reduced (kGroupPadding, 0);
+        area.removeFromTop (kGroupTitleHeight);
+        area.removeFromBottom (4);
+
+        const float slotWidth = static_cast<float> (area.getWidth()) / static_cast<float> (group.numSlots);
+        for (int index = 0; index < group.numSlots; ++index)
         {
-            auto slot = juce::Rectangle<int> (x, rowY, kKnobSlotWidth, kRowHeight);
-            knobs[i].label.setBounds (slot.removeFromTop (kKnobLabelHeight));
-            knobs[i].slider.setBounds (slot);
-            x += kKnobSlotWidth + kKnobSlotGap;
+            const int slot = group.slots[static_cast<size_t> (index)];
+            const auto slotArea = juce::Rectangle<int> (area.getX() + juce::roundToInt (slotWidth * static_cast<float> (index)), area.getY(),
+                                                        juce::roundToInt (slotWidth), area.getHeight());
+
+            if (slot == kKeyTrackSlot)
+            {
+                keyTrackingButton.setBounds (slotArea);
+                continue;
+            }
+
+            auto knobArea = slotArea;
+            auto& knob = knobs[static_cast<size_t> (slot)];
+            knob.label.setBounds (knobArea.removeFromTop (kKnobLabelHeight));
+            knob.slider.setBounds (knobArea);
         }
+    }
+}
+
+void FavKicksEditor::drawGroupPanels (juce::Graphics& g)
+{
+    const auto groupBounds = computeGroupBounds();
+
+    for (size_t i = 0; i < groupBounds.size(); ++i)
+    {
+        const auto& group = kKnobGroups[i];
+        const auto panel = groupBounds[i].toFloat();
+
+        // Recessed panel with a title strip, like the sections of a hardware front panel
+        g.setColour (Theme::panel.darker (0.05f));
+        g.fillRoundedRectangle (panel, 6.0f);
+        g.setColour (Theme::rule);
+        g.drawRoundedRectangle (panel.reduced (0.5f), 6.0f, 1.0f);
+
+        auto title = panel.withHeight (static_cast<float> (kGroupTitleHeight)).reduced (10.0f, 0.0f).translated (0.0f, 2.0f);
+        g.setColour (Theme::section);
+        g.setFont (Theme::boldFont (14.0f));
+        g.drawText (group.title, title, juce::Justification::centredLeft);
+
+        if (group.envelopeFirstKnob >= 0)
+            drawEnvelopePreview (g, title.removeFromRight (58.0f).reduced (2.0f, 4.0f).translated (0.0f, 1.0f), group.envelopeFirstKnob);
+    }
+}
+
+void FavKicksEditor::drawEnvelopePreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const
+{
+    // Small ADSR shape from the four knobs. Segment widths follow the square root of
+    // each time so short and long settings both stay readable.
+    const auto value = [this, firstKnob] (int offset)
+    {
+        return static_cast<float> (knobs[static_cast<size_t> (firstKnob + offset)].slider.getValue());
     };
 
-    layoutRow (kRow1Y, 0, 5);
-    layoutRow (kRow2Y, 5, 5);
+    const float attack = std::sqrt (value (0));
+    const float decay = std::sqrt (value (1));
+    const float sustain = juce::jlimit (0.0f, 1.0f, value (2));
+    const float release = std::sqrt (value (3));
+    const float hold = 0.25f * (attack + decay + release + 1.0f);   // Gate held: fixed share
+    const float total = attack + decay + hold + release;
+    const float scale = area.getWidth() / std::max (total, 1.0e-3f);
+
+    const float bottom = area.getBottom();
+    const float top = area.getY();
+    const float sustainY = bottom - sustain * area.getHeight();
+
+    juce::Path shape;
+    float x = area.getX();
+    shape.startNewSubPath (x, bottom);
+    x += attack * scale;   shape.lineTo (x, top);
+    x += decay * scale;    shape.lineTo (x, sustainY);
+    x += hold * scale;     shape.lineTo (x, sustainY);
+    x += release * scale;  shape.lineTo (x, bottom);
+
+    g.setColour (Theme::section);
+    g.strokePath (shape, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }

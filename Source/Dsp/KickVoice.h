@@ -1,7 +1,9 @@
 #pragma once
 
 #include "DspUtils.h"
+#include "Envelope.h"
 #include "KickCompressor.h"
+#include "MultiFilter.h"
 #include "KickControls.h"
 
 #include <memory>
@@ -13,6 +15,7 @@ public:
     void prepare (double sampleRate);
     void trigger (const KickControls& controls, float velocity, int midiNote);
     void beginFastRelease();
+    void noteOff (int midiNote);   // Starts the release of the envelopes if this voice plays the note
     bool isActive() const;
 
     // Adds the voice output into the buffer.
@@ -93,6 +96,18 @@ private:
     float lofiPhase = 1.0f;
     float lofiHeld = 0.0f;
     KickCompressor compressor;
+
+    // Filter and amp envelope
+    MultiFilter filter;
+    Envelope filterEnvelope;
+    Envelope ampEnvelope;
+    bool filterEnabled = false;
+    float filterCutoffHz = 20000.0f;
+    float filterResonance = 0.0f;
+    float filterEnvOctaves = 0.0f;
+    int filterUpdateCounter = 0;
+    int playingNote = -1;
+
     float outputGain = 1.0f;
 
     // Voice stealing fade-out

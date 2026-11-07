@@ -27,13 +27,22 @@ FavKicksProcessor::FavKicksProcessor()
     modelParam = parameters.getRawParameterValue (ParamIds::model);
     tuneParam = parameters.getRawParameterValue (ParamIds::tune);
     decayParam = parameters.getRawParameterValue (ParamIds::decay);
-    pitchAmountParam = parameters.getRawParameterValue (ParamIds::pitchAmount);
-    pitchDecayParam = parameters.getRawParameterValue (ParamIds::pitchDecay);
     clickParam = parameters.getRawParameterValue (ParamIds::click);
     toneParam = parameters.getRawParameterValue (ParamIds::tone);
     driveParam = parameters.getRawParameterValue (ParamIds::drive);
     levelParam = parameters.getRawParameterValue (ParamIds::level);
-    velocityParam = parameters.getRawParameterValue (ParamIds::velocity);
+    ampAttackParam = parameters.getRawParameterValue (ParamIds::ampAttack);
+    ampDecayParam = parameters.getRawParameterValue (ParamIds::ampDecay);
+    ampSustainParam = parameters.getRawParameterValue (ParamIds::ampSustain);
+    ampReleaseParam = parameters.getRawParameterValue (ParamIds::ampRelease);
+    filterTypeParam = parameters.getRawParameterValue (ParamIds::filterType);
+    filterFreqParam = parameters.getRawParameterValue (ParamIds::filterFreq);
+    filterResoParam = parameters.getRawParameterValue (ParamIds::filterReso);
+    filterEnvParam = parameters.getRawParameterValue (ParamIds::filterEnv);
+    filterAttackParam = parameters.getRawParameterValue (ParamIds::filterAttack);
+    filterDecayParam = parameters.getRawParameterValue (ParamIds::filterDecay);
+    filterSustainParam = parameters.getRawParameterValue (ParamIds::filterSustain);
+    filterReleaseParam = parameters.getRawParameterValue (ParamIds::filterRelease);
     compressParam = parameters.getRawParameterValue (ParamIds::compress);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
     parameters.addParameterListener (ParamIds::bpm, this);
@@ -84,15 +93,19 @@ KickControls FavKicksProcessor::readControls()
                                                       static_cast<int> (modelParam->load())));
     c.tuneSemitones = tuneParam->load();
     c.decayScale = decayParam->load();
-    c.pitchAmountScale = pitchAmountParam->load();
-    c.pitchDecayScale = pitchDecayParam->load();
     c.clickScale = clickParam->load();
     c.toneOctaves = toneParam->load();
     c.extraDrive = driveParam->load();
     c.levelDb = levelParam->load();
-    c.velocitySensitivity = velocityParam->load();
     c.compressAmount = compressParam->load();
     c.keyTracking = keyTrackingParam->load() > 0.5f;
+
+    c.ampEnvelope = { ampAttackParam->load(), ampDecayParam->load(), ampSustainParam->load(), ampReleaseParam->load() };
+    c.filterType = static_cast<int> (filterTypeParam->load());
+    c.filterCutoffHz = filterFreqParam->load();
+    c.filterResonance = filterResoParam->load();
+    c.filterEnvAmount = filterEnvParam->load();
+    c.filterEnvelope = { filterAttackParam->load(), filterDecayParam->load(), filterSustainParam->load(), filterReleaseParam->load() };
 
     // Pick up newly loaded samples; if the lock is busy, keep the previous ones for this block.
     const auto modelIndex = static_cast<size_t> (c.model);
@@ -127,6 +140,9 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     engine.setControls (readControls());
 
+    if (auditionReleasePending.exchange (false))
+        engine.noteOff (36);
+
     if (auditionPending.exchange (false))
     {
         engine.noteOn (36, 1.0f);
@@ -156,6 +172,8 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             engine.noteOn (message.getNoteNumber(), message.getFloatVelocity());
             visualizerFeed.hits.fetch_add (1);
         }
+        else if (message.isNoteOff())
+            engine.noteOff (message.getNoteNumber());
         else if (message.isAllNotesOff() || message.isAllSoundOff())
             engine.allNotesOff();
     }
@@ -191,6 +209,11 @@ VisualizerFeed& FavKicksProcessor::getVisualizerFeed()
 void FavKicksProcessor::requestAuditionHit()
 {
     auditionPending.store (true);
+}
+
+void FavKicksProcessor::requestAuditionRelease()
+{
+    auditionReleasePending.store (true);
 }
 
 void FavKicksProcessor::setPlayerRunning (bool shouldRun)
@@ -238,7 +261,12 @@ void FavKicksProcessor::addPlayerHits (int numSamples)
 {
     if (! playerRunning.load())
     {
+        // End the last note when the player stops.
+        if (playerWasRunning && samplesUntilPlayerNoteOff >= 0.0)
+            combinedMidi.addEvent (juce::MidiMessage::noteOff (1, 36), 0);
+
         playerWasRunning = false;
+        samplesUntilPlayerNoteOff = -1.0;
         return;
     }
 
@@ -254,13 +282,29 @@ void FavKicksProcessor::addPlayerHits (int numSamples)
     const double bpm = juce::jlimit (40.0, 300.0, static_cast<double> (tempo));
     const double beatInterval = currentSampleRate * 60.0 / bpm;
 
-    while (samplesUntilNextBeat < static_cast<double> (numSamples))
+    // Notes last half a beat (the gate seen by the envelopes).
+    const double gate = beatInterval * 0.5;
+    const auto blockLength = static_cast<double> (numSamples);
+
+    while (samplesUntilNextBeat < blockLength || (samplesUntilPlayerNoteOff >= 0.0 && samplesUntilPlayerNoteOff < blockLength))
     {
-        combinedMidi.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), static_cast<int> (samplesUntilNextBeat));
-        samplesUntilNextBeat += beatInterval;
+        const bool noteOffFirst = samplesUntilPlayerNoteOff >= 0.0 && samplesUntilPlayerNoteOff <= samplesUntilNextBeat;
+        if (noteOffFirst)
+        {
+            combinedMidi.addEvent (juce::MidiMessage::noteOff (1, 36), static_cast<int> (samplesUntilPlayerNoteOff));
+            samplesUntilPlayerNoteOff = -1.0;
+        }
+        else
+        {
+            combinedMidi.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), static_cast<int> (samplesUntilNextBeat));
+            samplesUntilPlayerNoteOff = samplesUntilNextBeat + gate;
+            samplesUntilNextBeat += beatInterval;
+        }
     }
 
-    samplesUntilNextBeat -= static_cast<double> (numSamples);
+    samplesUntilNextBeat -= blockLength;
+    if (samplesUntilPlayerNoteOff >= 0.0)
+        samplesUntilPlayerNoteOff -= blockLength;
 }
 
 std::shared_ptr<const KickSample> FavKicksProcessor::readMonoSample (juce::AudioFormatReader& reader) const

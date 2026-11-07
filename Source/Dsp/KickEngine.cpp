@@ -24,6 +24,12 @@ void KickEngine::noteOn (int midiNote, float velocity)
     nextVoice = (nextVoice + 1) % kNumVoices;
 }
 
+void KickEngine::noteOff (int midiNote)
+{
+    for (auto& voice : voices)
+        voice.noteOff (midiNote);
+}
+
 void KickEngine::allNotesOff()
 {
     for (auto& voice : voices)

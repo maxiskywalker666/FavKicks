@@ -1,6 +1,7 @@
 #include "Parameters.h"
 
 #include "Dsp/KickModels.h"
+#include "Dsp/MultiFilter.h"
 
 namespace
 {
@@ -46,6 +47,61 @@ namespace
             .withValueFromStringFunction (parseNumber);
     }
 
+    juce::NormalisableRange<float> timeRange (float minMs, float maxMs, float centreMs)
+    {
+        juce::NormalisableRange<float> range (minMs, maxMs, 0.1f);
+        range.setSkewForCentre (centreMs);
+        return range;
+    }
+
+    juce::AudioParameterFloatAttributes timeAttributes()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withLabel ("ms")
+            .withStringFromValueFunction ([] (float ms, int)
+            {
+                return ms < 1000.0f ? juce::String (juce::roundToInt (ms)) + " ms" : juce::String (ms / 1000.0f, 2) + " s";
+            })
+            .withValueFromStringFunction ([] (const juce::String& text)
+            {
+                const float value = parseNumber (text);
+                return text.containsIgnoreCase ("ms") || ! text.containsIgnoreCase ("s") ? value : value * 1000.0f;
+            });
+    }
+
+    juce::AudioParameterFloatAttributes percentAttributes()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float value, int) { return juce::String (juce::roundToInt (value * 100.0f)) + "%"; })
+            .withValueFromStringFunction ([] (const juce::String& text) { return parseNumber (text) / 100.0f; });
+    }
+
+    juce::AudioParameterFloatAttributes signedPercentAttributes()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([] (float value, int)
+            {
+                const int percent = juce::roundToInt (value * 100.0f);
+                return (percent > 0 ? "+" : "") + juce::String (percent) + "%";
+            })
+            .withValueFromStringFunction ([] (const juce::String& text) { return parseNumber (text) / 100.0f; });
+    }
+
+    juce::AudioParameterFloatAttributes frequencyAttributes()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withLabel ("Hz")
+            .withStringFromValueFunction ([] (float hz, int)
+            {
+                return hz < 1000.0f ? juce::String (juce::roundToInt (hz)) + " Hz" : juce::String (hz / 1000.0f, hz < 10000.0f ? 2 : 1) + " kHz";
+            })
+            .withValueFromStringFunction ([] (const juce::String& text)
+            {
+                const float value = parseNumber (text);
+                return text.containsIgnoreCase ("k") ? value * 1000.0f : value;
+            });
+    }
+
     juce::AudioParameterFloatAttributes amountAttributes()
     {
         return juce::AudioParameterFloatAttributes()
@@ -88,14 +144,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         scaleRange (0.25f, 4.0f), 1.0f,
         scaleAttributes()));
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::pitchAmount, 1 }, "Pitch Amount",
-        scaleRange (0.0f, 3.0f), 1.0f,
-        scaleAttributes()));
-
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::pitchDecay, 1 }, "Pitch Decay",
-        scaleRange (0.25f, 4.0f), 1.0f,
-        scaleAttributes()));
-
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::click, 1 }, "Click",
         scaleRange (0.0f, 3.0f), 1.0f,
         scaleAttributes()));
@@ -111,11 +159,42 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         NormalisableRange<float> (-36.0f, 6.0f, 0.1f), 0.0f,
         unitAttributes ("dB", false)));
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::velocity, 1 }, "Velocity Sens",
-        NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.5f, amountAttributes()));
-
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::compress, 1 }, "Compress",
         NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f, amountAttributes()));
+
+    // Amp envelope. The defaults (no attack, full sustain, longest release) leave the kick as it is.
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::ampAttack, 1 }, "Amp Attack",
+        timeRange (0.0f, 2000.0f, 100.0f), 0.0f, timeAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::ampDecay, 1 }, "Amp Decay",
+        timeRange (1.0f, 4000.0f, 300.0f), 500.0f, timeAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::ampSustain, 1 }, "Amp Sustain",
+        NormalisableRange<float> (0.0f, 1.0f, 0.001f), 1.0f, percentAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::ampRelease, 1 }, "Amp Release",
+        timeRange (1.0f, 10000.0f, 500.0f), 10000.0f, timeAttributes()));
+
+    // Filter (Digitakt-style types). Default: open low-pass, which is bypassed.
+    StringArray filterTypes;
+    for (int i = 0; i < static_cast<int> (MultiFilter::Type::Count); ++i)
+        filterTypes.add (MultiFilter::getTypeName (i));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIds::filterType, 1 }, "Filter Type", filterTypes, 0));
+
+    NormalisableRange<float> freqRange (20.0f, 20000.0f);
+    freqRange.setSkewForCentre (632.0f);   // Logarithmic feel: 20 Hz .. 20 kHz
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterFreq, 1 }, "Filter Freq",
+        freqRange, 20000.0f, frequencyAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterReso, 1 }, "Filter Reso",
+        NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f, percentAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterEnv, 1 }, "Filter Env Depth",
+        NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPercentAttributes()));
+
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterAttack, 1 }, "Filter Attack",
+        timeRange (0.0f, 2000.0f, 100.0f), 0.0f, timeAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterDecay, 1 }, "Filter Decay",
+        timeRange (1.0f, 4000.0f, 300.0f), 300.0f, timeAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterSustain, 1 }, "Filter Sustain",
+        NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f, percentAttributes()));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterRelease, 1 }, "Filter Release",
+        timeRange (1.0f, 10000.0f, 500.0f), 300.0f, timeAttributes()));
 
     // 707 only: crossfade between the machine's kick 1 (0) and kick 2 (1)
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::kick707Mix, 1 }, "707 Kick 1/2",
