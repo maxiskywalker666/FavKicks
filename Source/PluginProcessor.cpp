@@ -16,6 +16,8 @@ namespace
     constexpr const char* kSamplePathBProperty = "samplePathB";   // SAMPLE tab, layer B
     constexpr const char* kActiveTabProperty = "activeTab";       // Id of the selected saved tab
     constexpr const char* kBpmFollowsHostProperty = "bpmFollowsHost";
+    const juce::Identifier kSequenceType ("Sequence");
+    const juce::Identifier kPatternProperty ("pattern");
 }
 
 FavKicksProcessor::FavKicksProcessor()
@@ -28,6 +30,8 @@ FavKicksProcessor::FavKicksProcessor()
     for (int i = 0; i < NoteLocks::numParams; ++i)
         soundParams[static_cast<size_t> (i)] = parameters.getRawParameterValue (NoteLocks::getParamId (i));
     noteLocksParam = parameters.getRawParameterValue (ParamIds::noteLocks);
+    seqLengthParam = parameters.getRawParameterValue (ParamIds::seqLength);
+    seqShuffleParam = parameters.getRawParameterValue (ParamIds::seqShuffle);
     loopSyncParam = parameters.getRawParameterValue (ParamIds::loopSync);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
     parameters.addParameterListener (ParamIds::bpm, this);
@@ -55,8 +59,8 @@ void FavKicksProcessor::prepareToPlay (double sampleRate, int)
     engine.prepare (sampleRate);
     currentSampleRate = sampleRate;
     bandAnalyzer.prepare (sampleRate);
-    playerWasRunning = false;
-    combinedMidi.ensureSize (4096);
+    sequencer.prepare (sampleRate);
+    sequencerWasRunning = false;
 }
 
 void FavKicksProcessor::releaseResources()
@@ -137,34 +141,47 @@ void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<co
     }
 }
 
-void FavKicksProcessor::startNote (int note, float velocity, const KickControls& baseControls)
+void FavKicksProcessor::startNote (int note, float velocity, const KickControls& baseControls, int step)
 {
-    lastPlayedNote.store (note);
-    noteOnCount.fetch_add (1);
     visualizerFeed.hits.fetch_add (1);
+    if (step < 0)
+    {
+        // Played notes (not sequencer steps) select the P-LOCK note in the editor.
+        lastPlayedNote.store (note);
+        noteOnCount.fetch_add (1);
+    }
 
-    // P-LOCK: a note with locks plays the base sound with its locked values,
-    // and with its own model or tab when it has a source lock.
-    const auto& table = (baseControls.model == KickModelId::Sample && audioThreadTabLocks != nullptr) ? audioThreadTabLocks
-                                                                                                      : audioThreadSessionLocks;
-    if (noteLocksParam->load() <= 0.5f || table == nullptr || ! table->locks.hasAnyLock (note))
+    // Locks on top of the base sound: the note's (P-LOCK on), then the step's.
+    const auto& noteTable = (baseControls.model == KickModelId::Sample && audioThreadTabLocks != nullptr) ? audioThreadTabLocks
+                                                                                                          : audioThreadSessionLocks;
+    const bool useNote = noteLocksParam->load() > 0.5f && noteTable != nullptr && noteTable->locks.hasAnyLock (note);
+    const bool useStep = step >= 0 && audioThreadStepLocks != nullptr && audioThreadStepLocks->locks.hasAnyLock (step);
+    if (! useNote && ! useStep)
     {
         engine.noteOn (note, velocity);
         return;
     }
 
     auto values = baseSoundValues;
-    for (int i = 0; i < NoteLocks::numParams; ++i)
-        if (table->locks.has (note, i))
-            values[static_cast<size_t> (i)] = table->locks.get (note, i);
-
     KickControls locked = baseControls;
-    const auto& source = table->sources[static_cast<size_t> (note)];
-    if (source.model >= 0)
+    const auto applyLocks = [&] (const PublishedLocks& table, int index)
     {
-        locked.model = static_cast<KickModelId> (source.model);
-        assignSamples (locked, source.sampleA, source.sampleB);
-    }
+        for (int i = 0; i < NoteLocks::numParams; ++i)
+            if (table.locks.has (index, i))
+                values[static_cast<size_t> (i)] = table.locks.get (index, i);
+
+        const auto& source = table.sources[static_cast<size_t> (index)];
+        if (source.model >= 0)
+        {
+            locked.model = static_cast<KickModelId> (source.model);
+            assignSamples (locked, source.sampleA, source.sampleB);
+        }
+    };
+
+    if (useNote)
+        applyLocks (*noteTable, note);
+    if (useStep)
+        applyLocks (*audioThreadStepLocks, step);
     applySoundValues (locked, values);
 
     engine.setControls (locked);
@@ -190,6 +207,7 @@ KickControls FavKicksProcessor::readControls()
         {
             audioThreadSessionLocks = publishedSessionLocks;
             audioThreadTabLocks = publishedTabLocks;
+            audioThreadStepLocks = publishedStepLocks;
         }
     }
 
@@ -226,21 +244,38 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         startNote (36, 1.0f, baseControls);
 
     readHostTempo();
+    const int numSequencerEvents = renderSequencer (numSamples);
 
-    combinedMidi.clear();
-    combinedMidi.addEvents (midiMessages, 0, numSamples, 0);
-    addPlayerHits (numSamples);
-
-    // Sample-accurate MIDI handling
+    // Sample-accurate events: host MIDI and sequencer steps, merged in time order
     int position = 0;
-    for (const auto metadata : combinedMidi)
+    const auto renderUpTo = [&] (int eventPos)
     {
-        const int eventPos = juce::jlimit (0, numSamples, metadata.samplePosition);
+        eventPos = juce::jlimit (0, numSamples, eventPos);
         if (eventPos > position)
         {
             engine.render (mono + position, eventPos - position);
             position = eventPos;
         }
+    };
+
+    int nextSequencerEvent = 0;
+    const auto playSequencerEventsUpTo = [&] (int limit)
+    {
+        while (nextSequencerEvent < numSequencerEvents && sequencerEvents[static_cast<size_t> (nextSequencerEvent)].samplePosition <= limit)
+        {
+            const auto& event = sequencerEvents[static_cast<size_t> (nextSequencerEvent++)];
+            renderUpTo (event.samplePosition);
+            if (event.noteOn)
+                startNote (36, 1.0f, baseControls, event.step);
+            else
+                engine.noteOff (36);
+        }
+    };
+
+    for (const auto metadata : midiMessages)
+    {
+        playSequencerEventsUpTo (metadata.samplePosition);
+        renderUpTo (metadata.samplePosition);
 
         const auto message = metadata.getMessage();
         if (message.isNoteOn())
@@ -250,6 +285,7 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         else if (message.isAllNotesOff() || message.isAllSoundOff())
             engine.allNotesOff();
     }
+    playSequencerEventsUpTo (numSamples);
 
     if (position < numSamples)
         engine.render (mono + position, numSamples - position);
@@ -301,10 +337,24 @@ bool FavKicksProcessor::isPlayerRunning() const
 
 void FavKicksProcessor::readHostTempo()
 {
+    hostIsPlaying = false;
     if (auto* hostPlayHead = getPlayHead())
+    {
         if (const auto position = hostPlayHead->getPosition())
+        {
             if (const auto bpm = position->getBpm())
                 hostBpm.store (static_cast<float> (*bpm));
+
+            if (position->getIsPlaying())
+            {
+                if (const auto ppq = position->getPpqPosition())
+                {
+                    hostIsPlaying = true;
+                    hostPpq = *ppq;
+                }
+            }
+        }
+    }
 }
 
 bool FavKicksProcessor::isBpmFollowingHost() const
@@ -336,53 +386,60 @@ void FavKicksProcessor::parameterChanged (const juce::String& parameterID, float
         bpmFollowsHost.store (false);
 }
 
-void FavKicksProcessor::addPlayerHits (int numSamples)
+int FavKicksProcessor::renderSequencer (int numSamples)
 {
-    if (! playerRunning.load())
-    {
-        // End the last note when the player stops.
-        if (playerWasRunning && samplesUntilPlayerNoteOff >= 0.0)
-            combinedMidi.addEvent (juce::MidiMessage::noteOff (1, 36), 0);
+    auto* events = sequencerEvents.data();
+    const int maxEvents = static_cast<int> (sequencerEvents.size());
 
-        playerWasRunning = false;
-        samplesUntilPlayerNoteOff = -1.0;
+    // In a host the sequencer follows the transport; the standalone app has none.
+    const bool standalone = wrapperType == wrapperType_Standalone;
+    const bool running = playerRunning.load() && (standalone || hostIsPlaying);
+
+    if (! running)
+    {
+        sequencerWasRunning = false;
+        currentStep.store (-1);
+        return sequencer.stop (events, maxEvents);
+    }
+
+    if (! sequencerWasRunning)
+    {
+        sequencer.restart();   // Free-running: start on step 1
+        sequencerWasRunning = true;
+    }
+
+    StepSequencer::Settings settings;
+    settings.pattern = stepPattern.load();
+    settings.length = juce::roundToInt (seqLengthParam->load());
+    settings.shuffle = seqShuffleParam->load();
+    settings.bpm = juce::jlimit (20.0, 400.0, static_cast<double> (getCurrentTempo()));
+
+    const int count = (standalone || ! hostIsPlaying) ? sequencer.processFree (settings, numSamples, events, maxEvents)
+                                                      : sequencer.processSynced (settings, hostPpq, numSamples, events, maxEvents);
+    currentStep.store (sequencer.getCurrentStep());
+    return count;
+}
+
+bool FavKicksProcessor::isStepOn (int step) const
+{
+    return step >= 0 && step < StepSequencer::kNumSteps && ((stepPattern.load() >> step) & 1u) != 0;
+}
+
+void FavKicksProcessor::setStepOn (int step, bool shouldBeOn)
+{
+    if (step < 0 || step >= StepSequencer::kNumSteps)
         return;
-    }
 
-    // First beat right away when the player starts
-    if (! playerWasRunning)
-    {
-        samplesUntilNextBeat = 0.0;
-        playerWasRunning = true;
-    }
+    const auto bit = 1u << step;
+    if (shouldBeOn)
+        stepPattern.fetch_or (bit);
+    else
+        stepPattern.fetch_and (~bit);
+}
 
-    const float tempo = getCurrentTempo();
-    const double bpm = juce::jlimit (40.0, 300.0, static_cast<double> (tempo));
-    const double beatInterval = currentSampleRate * 60.0 / bpm;
-
-    // Notes last half a beat (the gate seen by the envelopes).
-    const double gate = beatInterval * 0.5;
-    const auto blockLength = static_cast<double> (numSamples);
-
-    while (samplesUntilNextBeat < blockLength || (samplesUntilPlayerNoteOff >= 0.0 && samplesUntilPlayerNoteOff < blockLength))
-    {
-        const bool noteOffFirst = samplesUntilPlayerNoteOff >= 0.0 && samplesUntilPlayerNoteOff <= samplesUntilNextBeat;
-        if (noteOffFirst)
-        {
-            combinedMidi.addEvent (juce::MidiMessage::noteOff (1, 36), static_cast<int> (samplesUntilPlayerNoteOff));
-            samplesUntilPlayerNoteOff = -1.0;
-        }
-        else
-        {
-            combinedMidi.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), static_cast<int> (samplesUntilNextBeat));
-            samplesUntilPlayerNoteOff = samplesUntilNextBeat + gate;
-            samplesUntilNextBeat += beatInterval;
-        }
-    }
-
-    samplesUntilNextBeat -= blockLength;
-    if (samplesUntilPlayerNoteOff >= 0.0)
-        samplesUntilPlayerNoteOff -= blockLength;
+int FavKicksProcessor::getCurrentStep() const
+{
+    return currentStep.load();
 }
 
 std::shared_ptr<const KickSample> FavKicksProcessor::readMonoSample (juce::AudioFormatReader& reader) const
@@ -691,13 +748,19 @@ void FavKicksProcessor::timerCallback()
     flushTabLocks();
     std::shared_ptr<const PublishedLocks> currentSessionLocks;
     std::shared_ptr<const PublishedLocks> currentTabLocks;
+    std::shared_ptr<const PublishedLocks> currentStepLocks;
     {
         const juce::SpinLock::ScopedLockType lock (noteLockLock);
         currentSessionLocks = publishedSessionLocks;
         currentTabLocks = publishedTabLocks;
+        currentStepLocks = publishedStepLocks;
     }
     retainedNoteLocks.erase (std::remove_if (retainedNoteLocks.begin(), retainedNoteLocks.end(),
-                                             [&] (const auto& l) { return l != currentSessionLocks && l != currentTabLocks && l.use_count() == 1; }),
+                                             [&] (const auto& l)
+                                             {
+                                                 return l != currentSessionLocks && l != currentTabLocks
+                                                     && l != currentStepLocks && l.use_count() == 1;
+                                             }),
                              retainedNoteLocks.end());
 
     // use_count() == 1 also counts our local copies, so in-use samples are checked first.
@@ -737,43 +800,58 @@ const NoteLocks& FavKicksProcessor::editableLocks() const
     return locksFollowTab() ? tabLocks : sessionLocks;
 }
 
-bool FavKicksProcessor::hasNoteLock (int note, int param) const
+NoteLocks& FavKicksProcessor::locksForKey (int key)
 {
-    return editableLocks().has (note, param);
+    return key >= kStepKeyBase ? stepLocks : editableLocks();
 }
 
-float FavKicksProcessor::getNoteLock (int note, int param) const
+const NoteLocks& FavKicksProcessor::locksForKey (int key) const
 {
-    return editableLocks().get (note, param);
+    return key >= kStepKeyBase ? stepLocks : editableLocks();
 }
 
-void FavKicksProcessor::setNoteLock (int note, int param, float value)
+int FavKicksProcessor::lockIndex (int key)
 {
-    editableLocks().set (note, param, value);
+    return key >= kStepKeyBase ? key - kStepKeyBase : key;
+}
+
+bool FavKicksProcessor::hasNoteLock (int key, int param) const
+{
+    return locksForKey (key).has (lockIndex (key), param);
+}
+
+float FavKicksProcessor::getNoteLock (int key, int param) const
+{
+    return locksForKey (key).get (lockIndex (key), param);
+}
+
+void FavKicksProcessor::setNoteLock (int key, int param, float value)
+{
+    locksForKey (key).set (lockIndex (key), param, value);
     markLocksEdited();
 }
 
-void FavKicksProcessor::clearNoteLock (int note, int param)
+void FavKicksProcessor::clearNoteLock (int key, int param)
 {
-    editableLocks().clear (note, param);
+    locksForKey (key).clear (lockIndex (key), param);
     markLocksEdited();
 }
 
-void FavKicksProcessor::clearNoteLocks (int note)
+void FavKicksProcessor::clearNoteLocks (int key)
 {
-    editableLocks().clearNote (note);
+    locksForKey (key).clearNote (lockIndex (key));
     markLocksEdited();
 }
 
-void FavKicksProcessor::clearAllNoteLocks()
+void FavKicksProcessor::clearAllNoteLocks (int key)
 {
-    editableLocks().clearAll();
+    locksForKey (key).clearAll();
     markLocksEdited();
 }
 
-int FavKicksProcessor::countNoteLocks (int note) const
+int FavKicksProcessor::countNoteLocks (int key) const
 {
-    return editableLocks().countLocks (note);
+    return locksForKey (key).countLocks (lockIndex (key));
 }
 
 void FavKicksProcessor::markLocksEdited()
@@ -790,13 +868,16 @@ void FavKicksProcessor::publishNoteLocks()
 
     auto session = makePublished (sessionLocks);
     auto tab = tabActive ? makePublished (tabLocks) : nullptr;
+    auto steps = makePublished (stepLocks);
     retainedNoteLocks.push_back (session);
+    retainedNoteLocks.push_back (steps);
     if (tab != nullptr)
         retainedNoteLocks.push_back (tab);
 
     const juce::SpinLock::ScopedLockType lock (noteLockLock);
     publishedSessionLocks = std::move (session);
     publishedTabLocks = std::move (tab);
+    publishedStepLocks = std::move (steps);
 }
 
 std::shared_ptr<const FavKicksProcessor::PublishedLocks> FavKicksProcessor::makePublished (const NoteLocks& locks) const
@@ -829,32 +910,34 @@ std::shared_ptr<const FavKicksProcessor::PublishedLocks> FavKicksProcessor::make
     return published;
 }
 
-void FavKicksProcessor::setNoteSource (int note, int model, int tabIndex)
+void FavKicksProcessor::setNoteSource (int key, int model, int tabIndex)
 {
+    auto& locks = locksForKey (key);
+    const int index = lockIndex (key);
     const bool isSample = model == static_cast<int> (KickModelId::Sample);
-    editableLocks().setSource (note, model, isSample ? sampleTabs.getSavedId (tabIndex) : juce::String());
+    locks.setSource (index, model, isSample ? sampleTabs.getSavedId (tabIndex) : juce::String());
 
     // The tab's own A/B blend goes with it.
     if (isSample)
-        editableLocks().set (note, NoteLocks::sampleBlend, sampleTabs.getBlendOf (tabIndex));
+        locks.set (index, NoteLocks::sampleBlend, sampleTabs.getBlendOf (tabIndex));
 
     markLocksEdited();
 }
 
-void FavKicksProcessor::clearNoteSource (int note)
+void FavKicksProcessor::clearNoteSource (int key)
 {
-    editableLocks().clearSource (note);
+    locksForKey (key).clearSource (lockIndex (key));
     markLocksEdited();
 }
 
-int FavKicksProcessor::getNoteSourceModel (int note) const
+int FavKicksProcessor::getNoteSourceModel (int key) const
 {
-    return editableLocks().getSourceModel (note);
+    return locksForKey (key).getSourceModel (lockIndex (key));
 }
 
-int FavKicksProcessor::getNoteSourceTab (int note) const
+int FavKicksProcessor::getNoteSourceTab (int key) const
 {
-    const auto tabId = editableLocks().getSourceTabId (note);
+    const auto tabId = locksForKey (key).getSourceTabId (lockIndex (key));
     return tabId.isEmpty() ? SampleTabs::kScratch : sampleTabs.findSavedById (tabId);
 }
 
@@ -957,6 +1040,12 @@ void FavKicksProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty (kBpmFollowsHostProperty, bpmFollowsHost.load(), nullptr);
     state.appendChild (sessionLocks.toValueTree(), nullptr);   // Saved tabs keep their own locks on disk
 
+    // Step sequencer: pattern and step locks
+    juce::ValueTree sequence (kSequenceType);
+    sequence.setProperty (kPatternProperty, static_cast<int> (stepPattern.load()), nullptr);
+    sequence.appendChild (stepLocks.toValueTree(), nullptr);
+    state.appendChild (sequence, nullptr);
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -974,6 +1063,12 @@ void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
     sessionLocks = NoteLocks::fromValueTree (locksTree);
     if (locksTree.isValid())
         state.removeChild (locksTree, nullptr);
+
+    const auto sequence = state.getChildWithName (kSequenceType);
+    stepPattern.store (static_cast<std::uint32_t> (static_cast<int> (sequence.getProperty (kPatternProperty, 0x1111))));
+    stepLocks = NoteLocks::fromValueTree (sequence.getChildWithName (NoteLocks::treeType));
+    if (sequence.isValid())
+        state.removeChild (sequence, nullptr);
 
     flushTabLocks();
     parameters.replaceState (state);

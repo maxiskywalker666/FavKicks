@@ -8,6 +8,7 @@
 #include "UI/ModelKeyButton.h"
 #include "UI/TempoSlider.h"
 #include "UI/ArcVisualizer.h"
+#include "UI/StepButton.h"
 
 #include <array>
 #include <memory>
@@ -97,11 +98,11 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> keyTrackingAttachment;
 
     // P-LOCK: with the mode on, the last played note is selected and the knobs edit its
-    // locks (detached from the parameters). lockNote = -1 edits the base sound.
+    // locks (detached from the parameters). lockKey = -1 edits the base sound.
     juce::ToggleButton noteLockButton { "P-Lock" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> noteLockAttachment;
     juce::TextButton lockNoteButton;   // Selected note in the MACHINE title; click for the menu
-    int lockNote = -1;
+    int lockKey = -1;   // MIDI note, or FavKicksProcessor::kStepKeyBase + step
     int lastSeenNoteOnCount = 0;
     bool knobsEditLocks = false;
     void updateNoteLockEditing();
@@ -131,7 +132,7 @@ private:
     // Electric arc display in the header, between the subtitle and the tempo
     ArcVisualizer arcVisualizer;
 
-    // Built-in 4/4 player
+    // Step sequencer transport
     juce::TextButton playButton { "Play" };
     TempoSlider bpmSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttachment;
@@ -168,6 +169,19 @@ private:
     bool hitButtonHeld = false;
 
     std::array<Knob, kNumKnobs> knobs;
+
+    // Step sequencer row at the bottom: steps count, shuffle and 16 step keys.
+    std::array<std::unique_ptr<StepButton>, 16> stepButtons;
+    juce::Slider seqLengthSlider;
+    juce::Slider seqShuffleSlider;
+    juce::Label seqLengthLabel;
+    juce::Label seqShuffleLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> seqLengthAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> seqShuffleAttachment;
+    void setUpSequencer();
+    void layoutSequencer();
+    void refreshSteps();
+    void selectStep (int step);   // Edits the step's locks; again to go back to the base sound
 
     // LOOP: the loop knob shows Loop (ms) or Loop Division (synced), switched by loopSyncButton.
     juce::TextButton loopSyncButton { "Sync" };

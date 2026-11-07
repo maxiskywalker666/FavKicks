@@ -338,5 +338,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::keyTracking, 1 }, "Key Tracking", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::noteLocks, 1 }, "P-Lock", false));
 
+    // Step sequencer (16 sixteenth-note steps)
+    layout.add (std::make_unique<AudioParameterInt> (ParameterID { ParamIds::seqLength, 1 }, "Steps", 1, 16, 16));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::seqShuffle, 1 }, "Shuffle",
+        NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, percentAttributes()));
+
     return layout;
 }

@@ -12,7 +12,7 @@ namespace
 {
     // Fixed layout of the "Silver" panel (see the FavKicks design canvas, proposal A).
     constexpr int kWidth = 760;
-    constexpr int kHeight = 608;
+    constexpr int kHeight = 696;
     constexpr int kMargin = 24;
     constexpr int kHeaderHeight = 64;
     constexpr int kStripeHeight = 6;
@@ -39,6 +39,12 @@ namespace
     constexpr int kKnobLabelHeight = 16;
     constexpr int kKnobTextBoxHeight = 18;
     constexpr int kKnobTextBoxWidth = 84;
+    // Step sequencer panel at the bottom
+    constexpr int kSequencerY = 600;
+    constexpr int kSequencerHeight = 80;
+    constexpr int kStepGap = 4;
+    constexpr int kStepGroupGap = 8;
+
     constexpr int kKeyTrackSlot = -1;   // Marks the KEY TRACK toggle inside a group
     constexpr int kNoteLockSlot = -2;   // Marks the P-LOCK toggle inside a group
 
@@ -190,7 +196,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     {
         if (noteLockButton.getToggleState())
             turnOff (ParamIds::keyTracking);
-        lockNote = -1;   // Start on the base sound until a note is played
+        lockKey = -1;   // Start on the base sound until a note is played
         updateNoteLockEditing();
     };
 
@@ -339,6 +345,8 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     addAndMakeVisible (loopSyncButton);
     updateLoopMode();
 
+    setUpSequencer();
+
     // Components above were created after the model keys: apply the well layout for the current model now.
     updateWellForModel (juce::roundToInt (state.getRawParameterValue (ParamIds::model)->load()));
 
@@ -346,7 +354,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     setLookAndFeel (&lookAndFeel);
 
     timerCallback();
-    startTimerHz (15);   // Fast enough for the P-LOCK note to follow the keyboard
+    startTimerHz (30);   // Fast enough for the sequencer playhead and the P-LOCK note
 
     setWantsKeyboardFocus (true);
     hitButton.setTooltip ("Hit (H)");
@@ -355,6 +363,14 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
 bool FavKicksEditor::keyPressed (const juce::KeyPress& key)
 {
+    // Escape: stop editing a note's or a step's locks
+    if (key == juce::KeyPress::escapeKey && lockKey >= 0)
+    {
+        lockKey = -1;
+        updateNoteLockEditing();
+        return true;
+    }
+
     const bool isH = juce::CharacterFunctions::toLowerCase (static_cast<juce::juce_wchar> (key.getKeyCode())) == 'h'
                   || juce::CharacterFunctions::toLowerCase (key.getTextCharacter()) == 'h';
     if (key.getModifiers().isAnyModifierKeyDown() || ! isH)
@@ -442,7 +458,7 @@ void FavKicksEditor::setUpModelKeys()
             // P-LOCK editing: the key becomes the selected note's source.
             if (knobsEditLocks)
             {
-                kickProcessor.setNoteSource (lockNote, i, SampleTabs::kScratch);
+                kickProcessor.setNoteSource (lockKey, i, SampleTabs::kScratch);
                 updateNoteLockEditing();
                 return;
             }
@@ -495,7 +511,7 @@ int FavKicksEditor::getShownModel() const
 {
     if (knobsEditLocks)
     {
-        const int model = kickProcessor.getNoteSourceModel (lockNote);
+        const int model = kickProcessor.getNoteSourceModel (lockKey);
         if (model >= 0)
             return model;
     }
@@ -504,8 +520,8 @@ int FavKicksEditor::getShownModel() const
 
 int FavKicksEditor::getShownTab() const
 {
-    if (knobsEditLocks && kickProcessor.getNoteSourceModel (lockNote) >= 0)
-        return kickProcessor.getNoteSourceTab (lockNote);
+    if (knobsEditLocks && kickProcessor.getNoteSourceModel (lockKey) >= 0)
+        return kickProcessor.getNoteSourceTab (lockKey);
     return kickProcessor.getActiveSampleTab();
 }
 
@@ -542,10 +558,10 @@ void FavKicksEditor::attachBlendSlider (const char* paramId)
 void FavKicksEditor::onBlendValueChanged()
 {
     const int param = attachedBlendParam != nullptr ? NoteLocks::findParam (attachedBlendParam) : -1;
-    if (! knobsEditLocks || attachingControl || lockNote < 0 || param < 0)
+    if (! knobsEditLocks || attachingControl || lockKey < 0 || param < 0)
         return;
 
-    kickProcessor.setNoteLock (lockNote, param, static_cast<float> (blendSlider.getValue()));
+    kickProcessor.setNoteLock (lockKey, param, static_cast<float> (blendSlider.getValue()));
     if (! static_cast<bool> (blendSlider.getProperties()[kLockedProperty]))
     {
         blendSlider.getProperties().set (kLockedProperty, true);
@@ -670,7 +686,7 @@ void FavKicksEditor::rebuildUserTabKeys()
         {
             if (knobsEditLocks)
             {
-                kickProcessor.setNoteSource (lockNote, static_cast<int> (KickModelId::Sample), i);
+                kickProcessor.setNoteSource (lockKey, static_cast<int> (KickModelId::Sample), i);
                 updateNoteLockEditing();
                 return;
             }
@@ -967,10 +983,11 @@ void FavKicksEditor::timerCallback()
     {
         lastSeenNoteOnCount = noteOnCount;
         if (kickProcessor.isNoteLockModeOn())
-            lockNote = kickProcessor.getLastPlayedNote();
+            lockKey = kickProcessor.getLastPlayedNote();
     }
     if (knobs[static_cast<size_t> (kLoopKnob)].attachment != nullptr || knobsEditLocks)
         updateNoteLockEditing();
+    refreshSteps();
 
     // Loop sync changed by the host or a preset (the knobs exist once their attachments do)
     if ((knobs[static_cast<size_t> (kLoopKnob)].attachment != nullptr || knobsEditLocks)
@@ -1082,6 +1099,17 @@ void FavKicksEditor::paint (juce::Graphics& g)
 
     drawGroupPanels (g);
 
+    // Sequencer panel, in the style of the knob groups
+    const auto sequencerPanel = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin, kSequencerHeight).toFloat();
+    g.setColour (Theme::panel.darker (0.05f));
+    g.fillRoundedRectangle (sequencerPanel, 6.0f);
+    g.setColour (Theme::rule);
+    g.drawRoundedRectangle (sequencerPanel.reduced (0.5f), 6.0f, 1.0f);
+    g.setColour (Theme::section);
+    g.setFont (Theme::boldFont (14.0f));
+    g.drawText ("SEQUENCER", sequencerPanel.withHeight (static_cast<float> (kGroupTitleHeight)).reduced (10.0f, 0.0f).translated (0.0f, 2.0f),
+                juce::Justification::centredLeft);
+
     // Highlight the whole window while an audio file is dragged over it.
     if (fileDragHover)
     {
@@ -1108,6 +1136,7 @@ void FavKicksEditor::resized()
 
     // Key row (scrollable)
     layoutKeys();
+    layoutSequencer();
 
     layoutWell (getShownModel());
 
@@ -1164,11 +1193,11 @@ void FavKicksEditor::onKnobValueChanged (int knobIndex)
 
     // P-LOCK editing: a knob move locks that value for the selected note.
     const int param = lockParamForKnob (knobIndex);
-    if (! knobsEditLocks || attachingControl || lockNote < 0 || param < 0)
+    if (! knobsEditLocks || attachingControl || lockKey < 0 || param < 0)
         return;
 
     auto& slider = knobs[static_cast<size_t> (knobIndex)].slider;
-    kickProcessor.setNoteLock (lockNote, param, static_cast<float> (slider.getValue()));
+    kickProcessor.setNoteLock (lockKey, param, static_cast<float> (slider.getValue()));
     if (! static_cast<bool> (slider.getProperties()[kLockedProperty]))
     {
         slider.getProperties().set (kLockedProperty, true);
@@ -1180,10 +1209,11 @@ void FavKicksEditor::onKnobValueChanged (int knobIndex)
 void FavKicksEditor::updateNoteLockEditing()
 {
     const bool lockMode = kickProcessor.isNoteLockModeOn();
-    if (! lockMode)
-        lockNote = -1;
+    const bool editingStep = lockKey >= FavKicksProcessor::kStepKeyBase;
+    if (! lockMode && ! editingStep)
+        lockKey = -1;   // Note locks only exist with P-LOCK on; step locks always do
 
-    const bool shouldEdit = lockMode && lockNote >= 0;
+    const bool shouldEdit = editingStep || (lockMode && lockKey >= 0);
     if (shouldEdit != knobsEditLocks)
     {
         knobsEditLocks = shouldEdit;
@@ -1246,8 +1276,8 @@ void FavKicksEditor::refreshLockKnobs()
             continue;
 
         auto& slider = knobs[static_cast<size_t> (i)].slider;
-        const bool locked = kickProcessor.hasNoteLock (lockNote, param);
-        const double value = locked ? static_cast<double> (kickProcessor.getNoteLock (lockNote, param))
+        const bool locked = kickProcessor.hasNoteLock (lockKey, param);
+        const double value = locked ? static_cast<double> (kickProcessor.getNoteLock (lockKey, param))
                                     : static_cast<double> (state.getRawParameterValue (paramIdForKnob (i))->load());
 
         if (std::abs (slider.getValue() - value) > 1.0e-6 && slider.getThumbBeingDragged() < 0 && ! slider.isMouseButtonDown())
@@ -1270,8 +1300,8 @@ void FavKicksEditor::refreshLockKnobs()
     const int blendParam = attachedBlendParam != nullptr ? NoteLocks::findParam (attachedBlendParam) : -1;
     if (blendParam >= 0 && blendAttachment == nullptr)
     {
-        const bool locked = kickProcessor.hasNoteLock (lockNote, blendParam);
-        const double value = locked ? static_cast<double> (kickProcessor.getNoteLock (lockNote, blendParam))
+        const bool locked = kickProcessor.hasNoteLock (lockKey, blendParam);
+        const double value = locked ? static_cast<double> (kickProcessor.getNoteLock (lockKey, blendParam))
                                     : static_cast<double> (state.getRawParameterValue (attachedBlendParam)->load());
         if (std::abs (blendSlider.getValue() - value) > 1.0e-6 && ! blendSlider.isMouseButtonDown())
             blendSlider.setValue (value, juce::dontSendNotification);
@@ -1285,51 +1315,56 @@ void FavKicksEditor::refreshLockKnobs()
 
 void FavKicksEditor::updateLockNoteButton()
 {
-    const bool lockMode = kickProcessor.isNoteLockModeOn();
-    lockNoteButton.setVisible (lockMode);
-    if (! lockMode)
+    const bool editingStep = lockKey >= FavKicksProcessor::kStepKeyBase;
+    const bool visible = kickProcessor.isNoteLockModeOn() || editingStep;
+    lockNoteButton.setVisible (visible);
+    if (! visible)
         return;
 
     juce::String text = "Base sound";
-    if (lockNote >= 0)
+    if (lockKey >= 0)
     {
-        const int count = kickProcessor.countNoteLocks (lockNote);
-        text = "Note " + juce::MidiMessage::getMidiNoteName (lockNote, true, true, 3)
+        const int count = kickProcessor.countNoteLocks (lockKey);
+        text = (editingStep ? "Step " + juce::String (lockKey - FavKicksProcessor::kStepKeyBase + 1)
+                            : "Note " + juce::MidiMessage::getMidiNoteName (lockKey, true, true, 3))
              + (count > 0 ? " - " + juce::String (count) + (count == 1 ? " lock" : " locks") : juce::String());
     }
 
     if (lockNoteButton.getButtonText() != text)
         lockNoteButton.setButtonText (text);
 
-    lockNoteButton.setColour (juce::TextButton::buttonColourId, lockNote >= 0 ? Theme::displayText : juce::Colours::transparentBlack);
-    lockNoteButton.setColour (juce::TextButton::textColourOffId, lockNote >= 0 ? Theme::keyText : Theme::section);
+    lockNoteButton.setColour (juce::TextButton::buttonColourId, lockKey >= 0 ? Theme::displayText : juce::Colours::transparentBlack);
+    lockNoteButton.setColour (juce::TextButton::textColourOffId, lockKey >= 0 ? Theme::keyText : Theme::section);
 }
 
 void FavKicksEditor::showLockNoteMenu()
 {
-    const auto noteName = lockNote >= 0 ? juce::MidiMessage::getMidiNoteName (lockNote, true, true, 3) : juce::String();
+    const bool editingStep = lockKey >= FavKicksProcessor::kStepKeyBase;
+    const auto keyName = lockKey < 0 ? juce::String()
+                       : editingStep ? "step " + juce::String (lockKey - FavKicksProcessor::kStepKeyBase + 1)
+                                     : juce::MidiMessage::getMidiNoteName (lockKey, true, true, 3);
 
     juce::PopupMenu menu;
-    menu.addItem ("Edit the base sound", lockNote >= 0, false, [this]
+    menu.addItem ("Edit the base sound", lockKey >= 0, false, [this]
     {
-        lockNote = -1;
+        lockKey = -1;
         updateNoteLockEditing();
     });
-    menu.addItem ("Clear the locks of " + (noteName.isEmpty() ? juce::String ("this note") : noteName),
-                  lockNote >= 0 && kickProcessor.countNoteLocks (lockNote) > 0, false, [this]
+    menu.addItem ("Clear the locks of " + (keyName.isEmpty() ? juce::String ("this note") : keyName),
+                  lockKey >= 0 && kickProcessor.countNoteLocks (lockKey) > 0, false, [this]
     {
-        kickProcessor.clearNoteLocks (lockNote);
+        kickProcessor.clearNoteLocks (lockKey);
         updateNoteLockEditing();
     });
-    menu.addItem ("Play the base sound's model / tab", lockNote >= 0 && kickProcessor.getNoteSourceModel (lockNote) >= 0, false, [this]
+    menu.addItem ("Play the base sound's model / tab", lockKey >= 0 && kickProcessor.getNoteSourceModel (lockKey) >= 0, false, [this]
     {
-        kickProcessor.clearNoteSource (lockNote);
+        kickProcessor.clearNoteSource (lockKey);
         updateNoteLockEditing();
     });
     menu.addSeparator();
-    menu.addItem ("Clear the locks of every note", true, false, [this]
+    menu.addItem (editingStep ? "Clear the locks of every step" : "Clear the locks of every note", true, false, [this, editingStep]
     {
-        kickProcessor.clearAllNoteLocks();
+        kickProcessor.clearAllNoteLocks (editingStep ? FavKicksProcessor::kStepKeyBase : 0);
         updateNoteLockEditing();
     });
 
@@ -1347,10 +1382,10 @@ int FavKicksEditor::lockParamForComponent (const juce::Component* component) con
 
 void FavKicksEditor::clearLockParam (int param)
 {
-    if (! knobsEditLocks || lockNote < 0 || param < 0)
+    if (! knobsEditLocks || lockKey < 0 || param < 0)
         return;
 
-    kickProcessor.clearNoteLock (lockNote, param);
+    kickProcessor.clearNoteLock (lockKey, param);
     refreshLockKnobs();
     updateLockNoteButton();
 }
@@ -1358,7 +1393,7 @@ void FavKicksEditor::clearLockParam (int param)
 void FavKicksEditor::mouseDown (const juce::MouseEvent& e)
 {
     const int param = lockParamForComponent (e.eventComponent);
-    if (param < 0 || ! e.mods.isPopupMenu() || ! knobsEditLocks || ! kickProcessor.hasNoteLock (lockNote, param))
+    if (param < 0 || ! e.mods.isPopupMenu() || ! knobsEditLocks || ! kickProcessor.hasNoteLock (lockKey, param))
         return;
 
     juce::PopupMenu menu;
@@ -1369,6 +1404,109 @@ void FavKicksEditor::mouseDown (const juce::MouseEvent& e)
 void FavKicksEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
     clearLockParam (lockParamForComponent (e.eventComponent));
+}
+
+void FavKicksEditor::setUpSequencer()
+{
+    auto& state = kickProcessor.getValueTreeState();
+
+    // Key colours in groups of four, like the TR-808
+    const juce::Colour* const groupColours[] = { &Theme::keyRed, &Theme::keyOrange, &Theme::keyYellow, &Theme::keyCream };
+    for (int i = 0; i < static_cast<int> (stepButtons.size()); ++i)
+    {
+        auto button = std::make_unique<StepButton> (i + 1, *groupColours[i / 4]);
+        button->onToggle = [this, i]
+        {
+            kickProcessor.setStepOn (i, ! kickProcessor.isStepOn (i));
+            refreshSteps();
+        };
+        button->onSelect = [this, i] { selectStep (i); };
+        addAndMakeVisible (*button);
+        stepButtons[static_cast<size_t> (i)] = std::move (button);
+    }
+
+    // Steps and shuffle: dark displays, drag up or down to change
+    const auto setUpDisplay = [this, &state] (juce::Slider& slider, juce::Label& label, const char* paramId, const juce::String& title,
+                                             std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& attachment)
+    {
+        slider.setSliderStyle (juce::Slider::LinearBarVertical);
+        slider.setTextBoxStyle (juce::Slider::TextBoxBelow, true, 0, 0);
+        slider.setVelocityBasedMode (false);
+        addAndMakeVisible (slider);
+        attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramId, slider);
+        if (auto* param = state.getParameter (paramId))
+            slider.setDoubleClickReturnValue (true, static_cast<double> (param->convertFrom0to1 (param->getDefaultValue())));
+
+        label.setText (title, juce::dontSendNotification);
+        label.setFont (Theme::labelFont (15.0f));
+        label.setJustificationType (juce::Justification::centred);
+        label.setColour (juce::Label::textColourId, Theme::label);
+        addAndMakeVisible (label);
+    };
+    setUpDisplay (seqLengthSlider, seqLengthLabel, ParamIds::seqLength, "STEPS", seqLengthAttachment);
+    setUpDisplay (seqShuffleSlider, seqShuffleLabel, ParamIds::seqShuffle, "SHUFFLE", seqShuffleAttachment);
+    seqLengthSlider.setTooltip ("Number of steps (drag up or down)");
+    seqShuffleSlider.setTooltip ("Shuffle: delays every second sixteenth (drag up or down)");
+
+    refreshSteps();
+}
+
+void FavKicksEditor::layoutSequencer()
+{
+    auto area = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin, kSequencerHeight).reduced (kGroupPadding + 4, 0);
+    area.removeFromTop (kGroupTitleHeight);
+    area.removeFromBottom (8);
+
+    // Steps and shuffle on the left, each a label over a display
+    const auto layoutDisplay = [&area] (juce::Slider& slider, juce::Label& label)
+    {
+        auto column = area.removeFromLeft (64);
+        area.removeFromLeft (8);
+        label.setBounds (column.removeFromTop (16));
+        slider.setBounds (column.withSizeKeepingCentre (60, 28));
+    };
+    layoutDisplay (seqLengthSlider, seqLengthLabel);
+    layoutDisplay (seqShuffleSlider, seqShuffleLabel);
+    area.removeFromLeft (8);
+
+    // 16 keys in four groups
+    const int numButtons = static_cast<int> (stepButtons.size());
+    const int gaps = (numButtons - 1) * kStepGap + 3 * (kStepGroupGap - kStepGap);
+    const float width = static_cast<float> (area.getWidth() - gaps) / static_cast<float> (numButtons);
+    float x = static_cast<float> (area.getX());
+    for (int i = 0; i < numButtons; ++i)
+    {
+        stepButtons[static_cast<size_t> (i)]->setBounds (juce::roundToInt (x), area.getY(), juce::roundToInt (width), area.getHeight());
+        x += width + static_cast<float> ((i % 4 == 3) ? kStepGroupGap : kStepGap);
+    }
+}
+
+void FavKicksEditor::refreshSteps()
+{
+    const int playing = kickProcessor.getCurrentStep();
+    const int length = juce::roundToInt (kickProcessor.getValueTreeState().getRawParameterValue (ParamIds::seqLength)->load());
+
+    for (int i = 0; i < static_cast<int> (stepButtons.size()); ++i)
+    {
+        if (stepButtons[static_cast<size_t> (i)] == nullptr)
+            continue;
+
+        StepButton::State state;
+        state.on = kickProcessor.isStepOn (i);
+        state.playing = (i == playing);
+        state.selected = (lockKey == FavKicksProcessor::kStepKeyBase + i);
+        state.locked = kickProcessor.countNoteLocks (FavKicksProcessor::kStepKeyBase + i) > 0;
+        state.inPattern = i < length;
+        stepButtons[static_cast<size_t> (i)]->setState (state);
+    }
+}
+
+void FavKicksEditor::selectStep (int step)
+{
+    const int key = FavKicksProcessor::kStepKeyBase + step;
+    lockKey = (lockKey == key) ? -1 : key;
+    updateNoteLockEditing();
+    refreshSteps();
 }
 
 void FavKicksEditor::updateLoopMode()

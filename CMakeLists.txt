@@ -48,12 +48,14 @@ target_sources(FavKicks PRIVATE
     Source/Dsp/MultiFilter.cpp
     Source/Dsp/KickVoice.cpp
     Source/Dsp/KickEngine.cpp
+    Source/Dsp/StepSequencer.cpp
     Source/Dsp/KickCompressor.cpp
     Source/Dsp/SampleAlign.cpp
     Source/Dsp/BandAnalyzer.cpp
     Source/UI/Theme.cpp
     Source/UI/FavKicksLookAndFeel.cpp
     Source/UI/ModelKeyButton.cpp
+    Source/UI/StepButton.cpp
     Source/UI/TempoSlider.cpp
     Source/UI/ArcVisualizer.cpp
 )

@@ -7,6 +7,7 @@
 #include "Dsp/KickEngine.h"
 #include "SampleTabs.h"
 #include "NoteLocks.h"
+#include "Dsp/StepSequencer.h"
 #include "VisualizerFeed.h"
 
 #include <array>
@@ -50,9 +51,13 @@ public:
     void requestAuditionHit();
     void requestAuditionRelease();
 
-    // Built-in player: one kick per beat (4/4) at the BPM parameter, independent of the host.
+    // Step sequencer, started by PLAY. In a host it follows the transport (it plays while
+    // the host plays); in the standalone app it runs at the BPM.
     void setPlayerRunning (bool shouldRun);
     bool isPlayerRunning() const;
+    bool isStepOn (int step) const;
+    void setStepOn (int step, bool shouldBeOn);
+    int getCurrentStep() const;   // -1 when not playing
 
     // Tempo: follows the host's tempo until the BPM is changed by hand.
     // getHostBpm() returns 0 when the host gives no tempo (standalone).
@@ -84,8 +89,10 @@ public:
     bool isModelSlotLoaded (int modelIndex) const;
     juce::String getModelSlotName (int modelIndex) const;
 
-    // P-LOCK: per-note variations (message thread). The locks used are those of the
-    // active saved tab when the Sample model plays a saved tab, otherwise the session's.
+    // Locks (message thread). A key is a MIDI note (0..127, P-LOCK) or a sequencer step
+    // (kStepKeyBase + step). Note locks are those of the active saved tab when the Sample
+    // model plays a saved tab, otherwise the session's; step locks belong to the session.
+    static constexpr int kStepKeyBase = NoteLocks::kNumNotes;
     bool isNoteLockModeOn() const;
     int getLastPlayedNote() const;   // -1 before the first note
     int getNoteOnCount() const;      // Increases with every note played, to spot repeated notes
@@ -94,7 +101,7 @@ public:
     void setNoteLock (int note, int param, float value);
     void clearNoteLock (int note, int param);
     void clearNoteLocks (int note);
-    void clearAllNoteLocks();
+    void clearAllNoteLocks (int key);   // Every note (a note key) or every step (a step key)
     int countNoteLocks (int note) const;
 
     // Source lock: the note plays another model, or another tab of the Sample model
@@ -118,13 +125,16 @@ private:
 
     KickControls readControls();
     void applySoundValues (KickControls& controls, const SoundValues& values) const;
-    void startNote (int note, float velocity, const KickControls& baseControls);
+    void startNote (int note, float velocity, const KickControls& baseControls, int step = -1);
     void assignSamples (KickControls& controls, const std::shared_ptr<const KickSample>& sampleA,
                         const std::shared_ptr<const KickSample>& sampleB) const;
 
     bool locksFollowTab() const;
     NoteLocks& editableLocks();
     const NoteLocks& editableLocks() const;
+    NoteLocks& locksForKey (int key);               // Note or step locks
+    const NoteLocks& locksForKey (int key) const;
+    static int lockIndex (int key);                 // Note number or step index
     void markLocksEdited();
     void publishNoteLocks();
     void flushTabLocks();   // Writes pending edits of the active saved tab's locks to disk
@@ -134,7 +144,6 @@ private:
     void publishActiveTab();
     void loadBuiltInSamples();
     std::shared_ptr<KickSample> readEmbeddedWav (const void* data, int size) const;
-    void addPlayerHits (int numSamples);
     void updateVisualizerFeed (const float* samples, int numSamples);
     void timerCallback() override;
     void parameterChanged (const juce::String& parameterID, float newValue) override;
@@ -151,7 +160,6 @@ private:
     KickEngine engine;
     std::atomic<bool> auditionPending { false };
     std::atomic<bool> auditionReleasePending { false };
-    double samplesUntilPlayerNoteOff = -1.0;   // Gate of the built-in player's notes
     VisualizerFeed visualizerFeed;
     BandAnalyzer bandAnalyzer;
 
@@ -159,10 +167,17 @@ private:
     std::atomic<bool> playerRunning { false };
     std::atomic<bool> bpmFollowsHost { true };
     std::atomic<float> hostBpm { 0.0f };
-    bool playerWasRunning = false;
-    double samplesUntilNextBeat = 0.0;
+    bool sequencerWasRunning = false;
+    bool hostIsPlaying = false;     // Read at the start of each block
+    double hostPpq = 0.0;
+    StepSequencer sequencer;
+    std::array<StepSequencer::Event, 64> sequencerEvents {};
+    std::atomic<std::uint32_t> stepPattern { 0x1111u };   // Kick on every beat
+    std::atomic<int> currentStep { -1 };
+    std::atomic<float>* seqLengthParam = nullptr;
+    std::atomic<float>* seqShuffleParam = nullptr;
+    int renderSequencer (int numSamples);
     double currentSampleRate = 44100.0;
-    juce::MidiBuffer combinedMidi;   // Host MIDI plus player hits, preallocated
 
     // Sample handling. The message thread publishes the active tab's layers (currentSampleA/B)
     // under sampleLock; the audio thread copies them with a try-lock (never blocks).
@@ -214,6 +229,9 @@ private:
     std::shared_ptr<const PublishedLocks> publishedTabLocks;
     std::shared_ptr<const PublishedLocks> audioThreadSessionLocks;
     std::shared_ptr<const PublishedLocks> audioThreadTabLocks;
+    NoteLocks stepLocks;
+    std::shared_ptr<const PublishedLocks> publishedStepLocks;
+    std::shared_ptr<const PublishedLocks> audioThreadStepLocks;
     std::vector<std::shared_ptr<const PublishedLocks>> retainedNoteLocks;
     std::array<std::atomic<float>*, NoteLocks::numParams> soundParams {};
     SoundValues baseSoundValues {};
