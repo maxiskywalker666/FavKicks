@@ -65,7 +65,8 @@ juce_add_binary_data(FavKicksBinaryData
         Resources/Fonts/BarlowCondensed-Bold.ttf
         Resources/Fonts/IBMPlexMono-Regular.ttf
         Resources/Samples/TR707-Kick.wav
-        Resources/Samples/TR707-Kick2.wav)
+        Resources/Samples/TR707-Kick2.wav
+        Resources/Samples/LinnDrum-Kick.wav)
 
 target_include_directories(FavKicks PRIVATE
     Source

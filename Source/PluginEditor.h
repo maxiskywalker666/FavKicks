@@ -110,7 +110,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> blendAttachment;
     juce::Label blendLeftLabel;
     juce::Label blendRightLabel;
-    juce::Label kick707InfoLabel;
+    juce::Label builtInInfoLabel;
 
     // Saved tabs are keys right of SAMPLE (right-click: rename / delete), followed by a
     // "+ save" key while the SAMPLE tab holds a sample. All keys scroll horizontally.

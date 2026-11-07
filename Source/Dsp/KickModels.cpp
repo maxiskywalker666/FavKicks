@@ -14,8 +14,8 @@ namespace
         // 606-style: short, tight, slightly higher pitch, clicky pulse.
         { "606",   62.0f, 0.05f,  7.0f, 10.0f, 220.0f, ClickType::Pulse,          0.60f, 0.6f, 150.0f, 4000.0f, 0.15f, 0, 0.0f,     1.00f, false },
 
-        // CR-78-style: soft, round, short, almost no pitch movement.
-        { "CR-78", 58.0f, 0.00f,  2.0f,  8.0f, 300.0f, ClickType::Pulse,          0.20f, 1.2f,  60.0f, 1800.0f, 0.05f, 0, 0.0f,     0.95f, false },
+        // LinnDrum: plays the embedded sample of the original machine (Resources/Samples/LinnDrum-Kick.wav).
+        { "LinnDrum", 0.0f, 0.00f, 12.0f, 15.0f,  0.0f, ClickType::PulseAndNoise,  0.50f, 2.0f, 800.0f, 20000.0f, 0.00f, 0, 0.0f,  1.00f, true },
 
         // 707: plays the embedded sample of the original machine (Resources/Samples/TR707-Kick.wav).
         { "707",     0.0f, 0.00f, 12.0f, 15.0f,   0.0f, ClickType::PulseAndNoise,  0.50f, 2.0f, 800.0f, 20000.0f, 0.00f, 0, 0.0f,  1.00f, true },

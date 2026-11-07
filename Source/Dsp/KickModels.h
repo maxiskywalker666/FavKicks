@@ -8,7 +8,7 @@ enum class KickModelId
     TR808 = 0,
     TR909,
     TR606,
-    CR78,
+    LinnDrum,
     TR707,
     Sample,   // Plays a user-loaded sample through the same processing chain
     Count

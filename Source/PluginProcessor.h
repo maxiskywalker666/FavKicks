@@ -144,6 +144,7 @@ private:
     // Embedded samples for the 707 model (kick 1 and kick 2), loaded once at construction.
     std::shared_ptr<const KickSample> builtInSample707Kick1;
     std::shared_ptr<const KickSample> builtInSample707Kick2;
+    std::shared_ptr<const KickSample> builtInSampleLinnDrum;   // LinnDrum model: single kick
 
     std::atomic<float>* modelParam = nullptr;
     std::atomic<float>* tuneParam = nullptr;

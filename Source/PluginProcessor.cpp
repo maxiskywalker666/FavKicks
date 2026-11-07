@@ -123,9 +123,18 @@ KickControls FavKicksProcessor::readControls()
     c.sampleMix = sampleBlendParam->load();
     c.layerSample = audioThreadLayer;
     c.layerMix = (blendParams[modelIndex] != nullptr) ? blendParams[modelIndex]->load() : 0.0f;
-    c.builtInSampleA = builtInSample707Kick1;
-    c.builtInSampleB = builtInSample707Kick2;
-    c.builtInMix = kick707MixParam->load();
+    if (c.model == KickModelId::LinnDrum)
+    {
+        c.builtInSampleA = builtInSampleLinnDrum;
+        c.builtInSampleB = nullptr;
+        c.builtInMix = 0.0f;
+    }
+    else
+    {
+        c.builtInSampleA = builtInSample707Kick1;
+        c.builtInSampleB = builtInSample707Kick2;
+        c.builtInMix = kick707MixParam->load();
+    }
 
     return c;
 }
@@ -361,6 +370,9 @@ void FavKicksProcessor::loadBuiltInSamples()
 
     builtInSample707Kick1 = kick1;
     builtInSample707Kick2 = kick2;
+
+    builtInSampleLinnDrum = readEmbeddedWav (BinaryData::LinnDrumKick_wav, BinaryData::LinnDrumKick_wavSize);
+    jassert (builtInSampleLinnDrum != nullptr);   // The embedded LinnDrum sample could not be decoded
 }
 
 std::shared_ptr<const KickSample> FavKicksProcessor::readSampleFile (const juce::File& file)
@@ -475,7 +487,7 @@ juce::File FavKicksProcessor::getSlotFolder()
 
 juce::String FavKicksProcessor::getSlotKey (int modelIndex)
 {
-    // File-safe model name, e.g. "CR-78" -> "CR78"
+    // File-safe model name, e.g. "TR-808" -> "TR808"
     return juce::String (getKickModelSpec (modelIndex).name).retainCharacters ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
 }
 

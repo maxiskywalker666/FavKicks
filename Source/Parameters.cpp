@@ -117,7 +117,7 @@ const char* ParamIds::blendParamForModel (int modelIndex)
         case KickModelId::TR808: return blend808;
         case KickModelId::TR909: return blend909;
         case KickModelId::TR606: return blend606;
-        case KickModelId::CR78:  return blendCR78;
+        case KickModelId::LinnDrum:
         case KickModelId::TR707:
         case KickModelId::Sample:
         case KickModelId::Count:

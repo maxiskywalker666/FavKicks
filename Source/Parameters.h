@@ -36,7 +36,6 @@ namespace ParamIds
     inline constexpr const char* blend808 = "blend808";
     inline constexpr const char* blend909 = "blend909";
     inline constexpr const char* blend606 = "blend606";
-    inline constexpr const char* blendCR78 = "blendCR78";
 
     // SAMPLE tab and saved tabs: blend between layer A (0) and layer B (1)
     inline constexpr const char* sampleBlend = "sampleBlend";

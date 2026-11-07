@@ -40,7 +40,7 @@ struct KickControls
     std::shared_ptr<const KickSample> sampleB;   // Optional second layer of the Sample model
     float sampleMix = 0.0f;                      // 0 = sample only, 1 = sampleB only
 
-    // Samples used by models flagged usesBuiltInSample (the 707: kick 1 and kick 2),
+    // Samples used by models flagged usesBuiltInSample (the 707: kick 1 and kick 2; the LinnDrum: A only),
     // kept alive by the processor. builtInMix crossfades them: 0 = A only, 1 = B only.
     std::shared_ptr<const KickSample> builtInSampleA;
     std::shared_ptr<const KickSample> builtInSampleB;

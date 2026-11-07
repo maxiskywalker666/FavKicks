@@ -142,7 +142,7 @@ namespace
         return bounds;
     }
 
-    // Key colours in model order (808, 909, 606, CR-78, 707, Sample)
+    // Key colours in model order (808, 909, 606, LinnDrum, 707, Sample)
     const juce::Colour* const kKeyColours[] =
     {
         &Theme::keyRed, &Theme::keyOrange, &Theme::keyYellow, &Theme::keyCream, &Theme::keyRed, &Theme::keyOrange
@@ -245,10 +245,10 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     blendLeftLabel.setJustificationType (juce::Justification::centredRight);
     blendRightLabel.setJustificationType (juce::Justification::centredLeft);
 
-    kick707InfoLabel.setFont (Theme::monoFont (14.0f));
-    kick707InfoLabel.setColour (juce::Label::textColourId, Theme::wellText);
-    kick707InfoLabel.setText ("Two original 707 kick samples - blend them:", juce::dontSendNotification);
-    addChildComponent (kick707InfoLabel);
+    builtInInfoLabel.setFont (Theme::monoFont (14.0f));
+    builtInInfoLabel.setColour (juce::Label::textColourId, Theme::wellText);
+    builtInInfoLabel.setText ("Two original 707 kick samples - blend them:", juce::dontSendNotification);
+    addChildComponent (builtInInfoLabel);
 
     clearSlotButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     clearSlotButton.setColour (juce::TextButton::textColourOffId, Theme::wellText);
@@ -458,6 +458,7 @@ void FavKicksEditor::updateWellForModel (int modelIndex)
     // The dark well shows what matters for the selected model.
     const bool isSample = (modelIndex == static_cast<int> (KickModelId::Sample));
     const bool is707 = (modelIndex == static_cast<int> (KickModelId::TR707));
+    const bool isLinnDrum = (modelIndex == static_cast<int> (KickModelId::LinnDrum));
     const bool hasSlot = FavKicksProcessor::modelHasSlot (modelIndex);
     const bool slotLoaded = hasSlot && kickProcessor.isModelSlotLoaded (modelIndex);
     const bool hasLayerA = isSample && kickProcessor.hasSampleLayer (0);
@@ -475,7 +476,10 @@ void FavKicksEditor::updateWellForModel (int modelIndex)
     loadLayerBButton.setVisible (hasLayerA);
     layerBNameLabel.setVisible (hasLayerA);
 
-    kick707InfoLabel.setVisible (is707);
+    builtInInfoLabel.setText (is707 ? "Two original 707 kick samples - blend them:"
+                                    : "Original LinnDrum kick sample.",
+                              juce::dontSendNotification);
+    builtInInfoLabel.setVisible (is707 || isLinnDrum);
     blendSlider.setVisible (showBlend);
     blendLeftLabel.setVisible (showBlend);
     blendRightLabel.setVisible (showBlend);
@@ -535,7 +539,8 @@ void FavKicksEditor::layoutWell (int modelIndex)
         sampleNameLabel.setBounds (nameX, wellInnerY, leftEnd - (clearWidth > 0 ? clearWidth + 8 : 0) - nameX, innerHeight);
     }
 
-    kick707InfoLabel.setBounds (kMargin + 12, wellInnerY, blendLeftLabel.getX() - 12 - (kMargin + 12), innerHeight);
+    const int infoRight = blendSlider.isVisible() ? blendLeftLabel.getX() - 12 : kWidth - kMargin - 12;
+    builtInInfoLabel.setBounds (kMargin + 12, wellInnerY, infoRight - (kMargin + 12), innerHeight);
 }
 
 bool FavKicksEditor::isSampleTabActive (int tabIndex) const
@@ -790,7 +795,7 @@ void FavKicksEditor::loadFileForCurrentModel (const juce::File& file)
         return;
     }
 
-    // 707: switch to the SAMPLE tab and load the file as its layer A.
+    // 707 and LinnDrum: switch to the SAMPLE tab and load the file as its layer A.
     kickProcessor.selectSampleTab (SampleTabs::kScratch);
     loadSampleLayerFromFile (0, file);
 }
