@@ -82,6 +82,7 @@ namespace
     {
         none,
         envelope,         // ADSR shape
+        envelopeScreen,   // ADSR shape on a screen filling the left half, faders on the right
         filterResponse    // Frequency response of the filter
     };
 
@@ -99,7 +100,7 @@ namespace
     {
         { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, GroupPreview::none,           -1 },
         { "EXTRAS",          1, 2, { 5, 6 },                          GroupPreview::none,           -1 },
-        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelope,       kAmpEnvelopeFirstKnob },
+        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelopeScreen, kAmpEnvelopeFirstKnob },
         { "FILTER",          2, 4, { 11, 12, 13, 14 },                GroupPreview::filterResponse, kFilterFirstKnob },
         { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                GroupPreview::envelope,       kFilterEnvelopeFirstKnob }
     };
@@ -284,6 +285,13 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     for (size_t i = 0; i < knobs.size(); ++i)
         setUpKnob (knobs[i], kKnobInfos[i].paramId, kKnobInfos[i].title);
+
+    // Groups with an envelope screen use vertical faders instead of knobs.
+    for (const auto& group : kKnobGroups)
+        if (group.preview == GroupPreview::envelopeScreen)
+            for (int i = 0; i < group.numSlots; ++i)
+                if (group.slots[static_cast<size_t> (i)] != kKeyTrackSlot)
+                    knobs[static_cast<size_t> (group.slots[static_cast<size_t> (i)])].slider.setSliderStyle (juce::Slider::LinearVertical);
 
     // Components above were created after the model keys: apply the well layout for the current model now.
     updateWellForModel (juce::roundToInt (state.getRawParameterValue (ParamIds::model)->load()));
@@ -985,6 +993,13 @@ void FavKicksEditor::layoutKnobGroups()
         area.removeFromTop (kGroupTitleHeight);
         area.removeFromBottom (4);
 
+        if (group.preview == GroupPreview::envelopeScreen)
+        {
+            // Screen on the left half, the slots (faders) share the right half.
+            envelopeScreenBounds = area.removeFromLeft (area.getWidth() / 2).reduced (4, 2);
+            area.removeFromLeft (6);
+        }
+
         const float slotWidth = static_cast<float> (area.getWidth()) / static_cast<float> (group.numSlots);
         for (int index = 0; index < group.numSlots; ++index)
         {
@@ -1028,6 +1043,8 @@ void FavKicksEditor::drawGroupPanels (juce::Graphics& g)
 
         if (group.preview == GroupPreview::envelope)
             drawEnvelopePreview (g, title.removeFromRight (58.0f).reduced (2.0f, 4.0f).translated (0.0f, 1.0f), group.previewFirstKnob);
+        else if (group.preview == GroupPreview::envelopeScreen)
+            drawEnvelopeScreen (g, envelopeScreenBounds.toFloat(), group.previewFirstKnob);
         else if (group.preview == GroupPreview::filterResponse)
             drawFilterPreview (g, title.removeFromRight (96.0f).reduced (2.0f, 2.0f).translated (0.0f, 1.0f), group.previewFirstKnob);
     }
@@ -1079,6 +1096,37 @@ void FavKicksEditor::drawFilterPreview (juce::Graphics& g, juce::Rectangle<float
 
 void FavKicksEditor::drawEnvelopePreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const
 {
+    g.setColour (Theme::section);
+    g.strokePath (createEnvelopePath (area, firstKnob),
+                  juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void FavKicksEditor::drawEnvelopeScreen (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const
+{
+    // Dark screen framed like the tempo display
+    g.setColour (Theme::display);
+    g.fillRoundedRectangle (area, 4.0f);
+    g.setColour (Theme::headerSubText.withAlpha (0.5f));
+    g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.0f);
+
+    // Faint grid
+    const auto inner = area.reduced (10.0f, 10.0f);
+    g.setColour (Theme::displayText.withAlpha (0.08f));
+    for (int i = 1; i < 4; ++i)
+        g.fillRect (juce::Rectangle<float> (inner.getX(), inner.getY() + inner.getHeight() * static_cast<float> (i) / 4.0f, inner.getWidth(), 1.0f));
+    for (int i = 1; i < 8; ++i)
+        g.fillRect (juce::Rectangle<float> (inner.getX() + inner.getWidth() * static_cast<float> (i) / 8.0f, inner.getY(), 1.0f, inner.getHeight()));
+
+    // Curve with a soft glow, in the display colour
+    const auto path = createEnvelopePath (inner, firstKnob);
+    g.setColour (Theme::displayText.withAlpha (0.2f));
+    g.strokePath (path, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour (Theme::displayText);
+    g.strokePath (path, juce::PathStrokeType (1.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+juce::Path FavKicksEditor::createEnvelopePath (juce::Rectangle<float> area, int firstKnob) const
+{
     // Small ADSR shape from the four knobs. Segment widths follow the square root of
     // each time so short and long settings both stay readable.
     const auto value = [this, firstKnob] (int offset)
@@ -1102,10 +1150,23 @@ void FavKicksEditor::drawEnvelopePreview (juce::Graphics& g, juce::Rectangle<flo
     float x = area.getX();
     shape.startNewSubPath (x, bottom);
     x += attack * scale;   shape.lineTo (x, top);
-    x += decay * scale;    shape.lineTo (x, sustainY);
-    x += hold * scale;     shape.lineTo (x, sustainY);
-    x += release * scale;  shape.lineTo (x, bottom);
 
-    g.setColour (Theme::section);
-    g.strokePath (shape, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    // Decay and release are exponential in the engine (-60 dB over the set time).
+    constexpr int numCurvePoints = 24;
+    const auto addExponential = [&] (float startX, float width, float fromLevel, float toLevel)
+    {
+        for (int i = 1; i <= numCurvePoints; ++i)
+        {
+            const float t = static_cast<float> (i) / static_cast<float> (numCurvePoints);
+            const float level = toLevel + (fromLevel - toLevel) * (std::exp (-6.9078f * t) - 0.001f) / 0.999f;
+            shape.lineTo (startX + t * width, bottom - level * area.getHeight());
+        }
+    };
+
+    addExponential (x, decay * scale, 1.0f, sustain);
+    x += decay * scale;
+    x += hold * scale;     shape.lineTo (x, sustainY);
+    addExponential (x, release * scale, sustain, 0.0f);
+
+    return shape;
 }

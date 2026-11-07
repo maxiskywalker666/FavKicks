@@ -24,6 +24,7 @@ public:
                            juce::Slider::SliderStyle style, juce::Slider& slider) override;
 
     void drawFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider);
+    void drawVerticalFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider);
 
     // Text buttons: a transparent buttonColourId draws an outlined button,
     // any other colour draws a filled one.

@@ -59,6 +59,8 @@ private:
     // Knob groups (MACHINE, EXTRAS, AMP ENVELOPE, FILTER, FILTER ENVELOPE)
     void drawGroupPanels (juce::Graphics& g);
     void drawEnvelopePreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const;
+    void drawEnvelopeScreen (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const;
+    juce::Path createEnvelopePath (juce::Rectangle<float> area, int firstKnob) const;
     void drawFilterPreview (juce::Graphics& g, juce::Rectangle<float> area, int firstKnob) const;
     void layoutKnobGroups();
     void updateWellForModel (int modelIndex);
@@ -133,6 +135,7 @@ private:
     bool hitButtonHeld = false;
 
     std::array<Knob, kNumKnobs> knobs;
+    juce::Rectangle<int> envelopeScreenBounds;   // AMP ENVELOPE screen, set in layoutKnobGroups
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksEditor)
 };

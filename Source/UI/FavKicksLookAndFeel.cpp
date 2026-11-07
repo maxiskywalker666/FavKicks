@@ -88,6 +88,12 @@ void FavKicksLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int
         return;
     }
 
+    if (style == juce::Slider::LinearVertical)
+    {
+        drawVerticalFader (g, juce::Rectangle<int> (x, y, width, height).toFloat(), sliderPos, slider);
+        return;
+    }
+
     if (style != juce::Slider::LinearBarVertical)
     {
         LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos, minSliderPos, maxSliderPos, style, slider);
@@ -122,6 +128,38 @@ void FavKicksLookAndFeel::drawFader (juce::Graphics& g, juce::Rectangle<float> b
     g.fillRoundedRectangle (cap, 2.0f);
     g.setColour (Theme::knobCap);
     g.fillRect (juce::Rectangle<float> (2.0f, capHeight - 6.0f).withCentre (cap.getCentre()));
+}
+
+void FavKicksLookAndFeel::drawVerticalFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider)
+{
+    // Scale ticks on both sides of the groove, like a mixer channel
+    const float centreX = bounds.getCentreX();
+    g.setColour (Theme::knobTick);
+    constexpr int numTicks = 11;
+    for (int i = 0; i < numTicks; ++i)
+    {
+        const float y = juce::jmap (static_cast<float> (i), 0.0f, static_cast<float> (numTicks - 1), bounds.getY(), bounds.getBottom());
+        const float tickWidth = (i % 5 == 0) ? 7.0f : 4.0f;
+        g.fillRect (juce::Rectangle<float> (centreX - 6.0f - tickWidth, y - 0.5f, tickWidth, 1.0f));
+        g.fillRect (juce::Rectangle<float> (centreX + 6.0f, y - 0.5f, tickWidth, 1.0f));
+    }
+
+    // Groove
+    const auto groove = juce::Rectangle<float> (centreX - 2.0f, bounds.getY() - 4.0f, 4.0f, bounds.getHeight() + 8.0f);
+    g.setColour (Theme::display);
+    g.fillRoundedRectangle (groove, 2.0f);
+
+    // Cap: cream block with a dark index line, centred on the value
+    const float capWidth = juce::jmin (bounds.getWidth(), 26.0f);
+    const float capHeight = 12.0f;
+    const auto cap = juce::Rectangle<float> (capWidth, capHeight).withCentre ({ centreX, sliderPos });
+
+    g.setColour (juce::Colours::black.withAlpha (0.25f));
+    g.fillRoundedRectangle (cap.translated (0.0f, 1.5f), 2.0f);
+    g.setColour (slider.isMouseButtonDown() ? Theme::keyCream.darker (0.15f) : Theme::keyCream);
+    g.fillRoundedRectangle (cap, 2.0f);
+    g.setColour (Theme::knobCap);
+    g.fillRect (juce::Rectangle<float> (capWidth - 6.0f, 2.0f).withCentre (cap.getCentre()));
 }
 
 void FavKicksLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button,
