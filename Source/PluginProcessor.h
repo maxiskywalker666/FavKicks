@@ -97,6 +97,17 @@ public:
     void clearAllNoteLocks();
     int countNoteLocks (int note) const;
 
+    // Source lock: the note plays another model, or another tab of the Sample model
+    // (tabIndex: SampleTabs::kScratch or a saved tab). Locking a tab also locks its A/B blend.
+    void setNoteSource (int note, int model, int tabIndex);
+    void clearNoteSource (int note);
+    int getNoteSourceModel (int note) const;   // -1 without a source lock
+    int getNoteSourceTab (int note) const;     // kScratch, or the saved tab's index
+
+    // Layers of any tab (SampleTabs::kScratch or a saved index), for the editor
+    bool hasTabLayer (int tabIndex, int layer) const;
+    juce::String getTabLayerName (int tabIndex, int layer) const;
+
     juce::AudioProcessorValueTreeState& getValueTreeState();
 
     // Read by the editor's arc visualizer
@@ -108,6 +119,8 @@ private:
     KickControls readControls();
     void applySoundValues (KickControls& controls, const SoundValues& values) const;
     void startNote (int note, float velocity, const KickControls& baseControls);
+    void assignSamples (KickControls& controls, const std::shared_ptr<const KickSample>& sampleA,
+                        const std::shared_ptr<const KickSample>& sampleB) const;
 
     bool locksFollowTab() const;
     NoteLocks& editableLocks();
@@ -164,16 +177,31 @@ private:
     SampleTabs sampleTabs;
 
     // Synth model slots: modelSlots is guarded by sampleLock, the audio thread copies the
-    // selected model's slot into audioThreadLayer with the same try-lock.
+    // slots into audioThreadSlots with the same try-lock (locked notes may play another model).
     std::array<std::shared_ptr<const KickSample>, kNumModels> modelSlots;
     std::array<juce::String, kNumModels> modelSlotNames;
-    std::shared_ptr<const KickSample> audioThreadLayer;
-    std::array<std::atomic<float>*, kNumModels> blendParams {};
+    std::array<std::shared_ptr<const KickSample>, kNumModels> audioThreadSlots;
 
     // Embedded samples for the 707 model (kick 1 and kick 2), loaded once at construction.
     std::shared_ptr<const KickSample> builtInSample707Kick1;
     std::shared_ptr<const KickSample> builtInSample707Kick2;
     std::shared_ptr<const KickSample> builtInSampleLinnDrum;   // LinnDrum model: single kick
+
+    // What the audio thread needs for a note's source lock, resolved on the message thread
+    struct NoteSource
+    {
+        int model = -1;
+        std::shared_ptr<const KickSample> sampleA;
+        std::shared_ptr<const KickSample> sampleB;
+    };
+
+    struct PublishedLocks
+    {
+        NoteLocks locks;
+        std::array<NoteSource, NoteLocks::kNumNotes> sources;
+    };
+
+    std::shared_ptr<const PublishedLocks> makePublished (const NoteLocks& locks) const;
 
     // Note locks: edited on the message thread, published as immutable copies under
     // noteLockLock; the audio thread takes them with a try-lock. retainedNoteLocks keeps
@@ -182,11 +210,11 @@ private:
     NoteLocks tabLocks;
     bool tabLocksDirty = false;
     juce::SpinLock noteLockLock;
-    std::shared_ptr<const NoteLocks> publishedSessionLocks;
-    std::shared_ptr<const NoteLocks> publishedTabLocks;
-    std::shared_ptr<const NoteLocks> audioThreadSessionLocks;
-    std::shared_ptr<const NoteLocks> audioThreadTabLocks;
-    std::vector<std::shared_ptr<const NoteLocks>> retainedNoteLocks;
+    std::shared_ptr<const PublishedLocks> publishedSessionLocks;
+    std::shared_ptr<const PublishedLocks> publishedTabLocks;
+    std::shared_ptr<const PublishedLocks> audioThreadSessionLocks;
+    std::shared_ptr<const PublishedLocks> audioThreadTabLocks;
+    std::vector<std::shared_ptr<const PublishedLocks>> retainedNoteLocks;
     std::array<std::atomic<float>*, NoteLocks::numParams> soundParams {};
     SoundValues baseSoundValues {};
     std::atomic<int> lastPlayedNote { -1 };
@@ -195,7 +223,6 @@ private:
 
     std::atomic<float>* modelParam = nullptr;
     std::atomic<float>* bpmParam = nullptr;
-    std::atomic<float>* kick707MixParam = nullptr;
     std::atomic<float>* sampleBlendParam = nullptr;
     std::atomic<float>* keyTrackingParam = nullptr;
     std::atomic<float>* loopSyncParam = nullptr;

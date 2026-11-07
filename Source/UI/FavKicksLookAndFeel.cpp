@@ -150,7 +150,9 @@ void FavKicksLookAndFeel::drawFader (juce::Graphics& g, juce::Rectangle<float> b
     const float capHeight = juce::jmin (bounds.getHeight(), 24.0f);
     const auto cap = juce::Rectangle<float> (capWidth, capHeight).withCentre ({ sliderPos, centreY });
 
-    g.setColour (slider.isMouseButtonDown() ? Theme::keyCream.darker (0.15f) : Theme::keyCream);
+    // P-LOCK: an orange cap when the value is locked for the selected note
+    const auto capColour = static_cast<bool> (slider.getProperties()[kLockedProperty]) ? Theme::displayText : Theme::keyCream;
+    g.setColour (slider.isMouseButtonDown() ? capColour.darker (0.15f) : capColour);
     g.fillRoundedRectangle (cap, 2.0f);
     g.setColour (Theme::knobCap);
     g.fillRect (juce::Rectangle<float> (2.0f, capHeight - 6.0f).withCentre (cap.getCentre()));

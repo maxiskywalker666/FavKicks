@@ -45,6 +45,11 @@ public:
     std::shared_ptr<const KickSample> getLayer (int layer) const;
     juce::String getLayerName (int layer) const;
 
+    // Same, for any tab (kScratch or a saved index); null / empty for an unknown index
+    std::shared_ptr<const KickSample> getLayerOf (int tabIndex, int layer) const;
+    juce::String getLayerNameOf (int tabIndex, int layer) const;
+    float getBlendOf (int tabIndex) const;
+
     // Original files of the SAMPLE tab, stored with the session
     juce::File getScratchFile (int layer) const;
 
@@ -79,6 +84,7 @@ private:
     static juce::String layerPrefix (int layer);
     Tab& activeTab();
     const Tab& activeTab() const;
+    const Tab* findTab (int tabIndex) const;
     bool storeLayer (Tab& tab, int layer, const KickSample& sample, const juce::String& originalName);
     void writeTabInfo (const Tab& tab) const;
 

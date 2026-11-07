@@ -10,7 +10,8 @@ namespace
         ParamIds::ampAttack, ParamIds::ampDecay, ParamIds::ampSustain, ParamIds::ampRelease,
         ParamIds::filterType, ParamIds::filterFreq, ParamIds::filterReso, ParamIds::filterEnv,
         ParamIds::filterAttack, ParamIds::filterDecay, ParamIds::filterSustain, ParamIds::filterRelease,
-        ParamIds::loopLength, ParamIds::loopDivision, ParamIds::loopRelease
+        ParamIds::loopLength, ParamIds::loopDivision, ParamIds::loopRelease,
+        ParamIds::kick707Mix, ParamIds::sampleBlend, ParamIds::blend808, ParamIds::blend909, ParamIds::blend606
     };
 
     static_assert (sizeof (kParamIds) / sizeof (kParamIds[0]) == NoteLocks::numParams, "One ID per lockable parameter");
@@ -18,6 +19,8 @@ namespace
 
     const juce::Identifier kNoteType ("Note");
     const juce::Identifier kNoteNumber ("n");
+    const juce::Identifier kSourceModel ("sourceModel");
+    const juce::Identifier kSourceTab ("sourceTab");
 }
 
 const juce::Identifier NoteLocks::treeType ("NoteLocks");
@@ -70,13 +73,51 @@ void NoteLocks::clear (int note, int param)
 void NoteLocks::clearNote (int note)
 {
     if (note >= 0 && note < kNumNotes)
+    {
         notes[static_cast<size_t> (note)].mask = 0;
+        clearSource (note);
+    }
 }
 
 void NoteLocks::clearAll()
 {
-    for (auto& entry : notes)
-        entry.mask = 0;
+    for (int note = 0; note < kNumNotes; ++note)
+        clearNote (note);
+}
+
+void NoteLocks::setSource (int note, int model, const juce::String& tabId)
+{
+    if (note < 0 || note >= kNumNotes || model < 0)
+        return;
+
+    auto& entry = notes[static_cast<size_t> (note)];
+    entry.sourceModel = model;
+    entry.sourceTabId = tabId;
+}
+
+void NoteLocks::clearSource (int note)
+{
+    if (note < 0 || note >= kNumNotes)
+        return;
+
+    auto& entry = notes[static_cast<size_t> (note)];
+    entry.sourceModel = -1;
+    entry.sourceTabId.clear();
+}
+
+bool NoteLocks::hasSource (int note) const
+{
+    return note >= 0 && note < kNumNotes && notes[static_cast<size_t> (note)].sourceModel >= 0;
+}
+
+int NoteLocks::getSourceModel (int note) const
+{
+    return (note >= 0 && note < kNumNotes) ? notes[static_cast<size_t> (note)].sourceModel : -1;
+}
+
+juce::String NoteLocks::getSourceTabId (int note) const
+{
+    return (note >= 0 && note < kNumNotes) ? notes[static_cast<size_t> (note)].sourceTabId : juce::String();
 }
 
 int NoteLocks::countLocks (int note) const
@@ -84,7 +125,7 @@ int NoteLocks::countLocks (int note) const
     if (note < 0 || note >= kNumNotes)
         return 0;
 
-    int count = 0;
+    int count = hasSource (note) ? 1 : 0;
     for (std::uint32_t mask = notes[static_cast<size_t> (note)].mask; mask != 0; mask &= mask - 1)
         ++count;
     return count;
@@ -92,7 +133,7 @@ int NoteLocks::countLocks (int note) const
 
 bool NoteLocks::hasAnyLock (int note) const
 {
-    return note >= 0 && note < kNumNotes && notes[static_cast<size_t> (note)].mask != 0;
+    return note >= 0 && note < kNumNotes && (notes[static_cast<size_t> (note)].mask != 0 || hasSource (note));
 }
 
 juce::ValueTree NoteLocks::toValueTree() const
@@ -108,6 +149,12 @@ juce::ValueTree NoteLocks::toValueTree() const
         for (int param = 0; param < numParams; ++param)
             if (has (note, param))
                 child.setProperty (juce::Identifier (kParamIds[param]), get (note, param), nullptr);
+
+        if (hasSource (note))
+        {
+            child.setProperty (kSourceModel, getSourceModel (note), nullptr);
+            child.setProperty (kSourceTab, getSourceTabId (note), nullptr);
+        }
 
         tree.appendChild (child, nullptr);
     }
@@ -126,6 +173,8 @@ NoteLocks NoteLocks::fromValueTree (const juce::ValueTree& tree)
             continue;
 
         const int note = child.getProperty (kNoteNumber, -1);
+        if (child.hasProperty (kSourceModel))
+            locks.setSource (note, child.getProperty (kSourceModel), child.getProperty (kSourceTab).toString());
         for (int i = 0; i < child.getNumProperties(); ++i)
         {
             const auto name = child.getPropertyName (i);

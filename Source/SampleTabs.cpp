@@ -158,6 +158,31 @@ juce::String SampleTabs::getLayerName (int layer) const
     return (layer >= 0 && layer < kNumLayers) ? activeTab().layerNames[static_cast<size_t> (layer)] : juce::String();
 }
 
+const SampleTabs::Tab* SampleTabs::findTab (int tabIndex) const
+{
+    if (tabIndex == kScratch)
+        return &scratch;
+    return (tabIndex >= 0 && tabIndex < getNumSaved()) ? &saved[static_cast<size_t> (tabIndex)] : nullptr;
+}
+
+std::shared_ptr<const KickSample> SampleTabs::getLayerOf (int tabIndex, int layer) const
+{
+    const auto* tab = findTab (tabIndex);
+    return (tab != nullptr && layer >= 0 && layer < kNumLayers) ? tab->layers[static_cast<size_t> (layer)] : nullptr;
+}
+
+juce::String SampleTabs::getLayerNameOf (int tabIndex, int layer) const
+{
+    const auto* tab = findTab (tabIndex);
+    return (tab != nullptr && layer >= 0 && layer < kNumLayers) ? tab->layerNames[static_cast<size_t> (layer)] : juce::String();
+}
+
+float SampleTabs::getBlendOf (int tabIndex) const
+{
+    const auto* tab = findTab (tabIndex);
+    return tab != nullptr ? tab->blend : 0.0f;
+}
+
 juce::File SampleTabs::getScratchFile (int layer) const
 {
     return (layer >= 0 && layer < kNumLayers) ? scratch.layerFiles[static_cast<size_t> (layer)] : juce::File();

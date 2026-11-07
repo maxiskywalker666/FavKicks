@@ -19,6 +19,7 @@ public:
         filterType, filterFreq, filterReso, filterEnv,
         filterAttack, filterDecay, filterSustain, filterRelease,
         loopLength, loopDivision, loopRelease,
+        kick707Mix, sampleBlend, blend808, blend909, blend606,
         numParams
     };
 
@@ -34,8 +35,16 @@ public:
     void clear (int note, int param);
     void clearNote (int note);
     void clearAll();
-    int countLocks (int note) const;
+    int countLocks (int note) const;     // Parameter locks plus the source lock
     bool hasAnyLock (int note) const;
+
+    // Source lock: the note plays another model, or (Sample model) another tab.
+    // tabId is a saved tab's ID, or empty for the SAMPLE tab.
+    void setSource (int note, int model, const juce::String& tabId);
+    void clearSource (int note);
+    bool hasSource (int note) const;
+    int getSourceModel (int note) const;          // -1 without a source lock
+    juce::String getSourceTabId (int note) const;
 
     // Stored with the session and with saved tabs: <NoteLocks><Note n="38" tune="2"/></NoteLocks>
     juce::ValueTree toValueTree() const;
@@ -48,6 +57,8 @@ private:
     {
         std::uint32_t mask = 0;
         std::array<float, numParams> values {};
+        int sourceModel = -1;
+        juce::String sourceTabId;
     };
 
     std::array<Note, kNumNotes> notes;

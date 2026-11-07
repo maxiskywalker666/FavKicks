@@ -271,6 +271,8 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     addChildComponent (loadSampleButton);
 
     blendSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    blendSlider.onValueChange = [this] { onBlendValueChanged(); };
+    blendSlider.addMouseListener (this, false);
     blendSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
     addChildComponent (blendSlider);
 
@@ -437,6 +439,14 @@ void FavKicksEditor::setUpModelKeys()
         key->setButtonText (getKickModelSpec (i).name);
         key->onClick = [this, i]
         {
+            // P-LOCK editing: the key becomes the selected note's source.
+            if (knobsEditLocks)
+            {
+                kickProcessor.setNoteSource (lockNote, i, SampleTabs::kScratch);
+                updateNoteLockEditing();
+                return;
+            }
+
             if (i == static_cast<int> (KickModelId::Sample))
             {
                 // The SAMPLE key always opens the scratch tab, even from a saved tab.
@@ -463,17 +473,40 @@ void FavKicksEditor::setUpModelKeys()
     modelAttachment->sendInitialUpdate();
 }
 
-void FavKicksEditor::showSelectedModel (int modelIndex)
+void FavKicksEditor::showSelectedModel (int)
 {
-    const bool scratchTab = kickProcessor.getActiveSampleTab() == SampleTabs::kScratch;
+    // Lights the key of the shown source (the note's own while editing P-LOCKs).
+    const int shownModel = getShownModel();
+    const bool scratchTab = getShownTab() == SampleTabs::kScratch;
+    lastShownModel = shownModel;
+    lastShownTab = getShownTab();
+
     for (int i = 0; i < kNumModels; ++i)
     {
-        const bool lit = (i == modelIndex) && (i != static_cast<int> (KickModelId::Sample) || scratchTab);
+        const bool lit = (i == shownModel) && (i != static_cast<int> (KickModelId::Sample) || scratchTab);
         modelKeys[static_cast<size_t> (i)]->setToggleState (lit, juce::dontSendNotification);
     }
 
     refreshKeyStates();
-    updateWellForModel (modelIndex);
+    updateWellForModel (shownModel);
+}
+
+int FavKicksEditor::getShownModel() const
+{
+    if (knobsEditLocks)
+    {
+        const int model = kickProcessor.getNoteSourceModel (lockNote);
+        if (model >= 0)
+            return model;
+    }
+    return getCurrentModel();
+}
+
+int FavKicksEditor::getShownTab() const
+{
+    if (knobsEditLocks && kickProcessor.getNoteSourceModel (lockNote) >= 0)
+        return kickProcessor.getNoteSourceTab (lockNote);
+    return kickProcessor.getActiveSampleTab();
 }
 
 int FavKicksEditor::getCurrentModel() const
@@ -492,9 +525,33 @@ void FavKicksEditor::attachBlendSlider (const char* paramId)
         return;
 
     auto& state = kickProcessor.getValueTreeState();
+    const juce::ScopedValueSetter<bool> attaching (attachingControl, true);
     blendAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramId, blendSlider);
     if (auto* param = state.getParameter (paramId))
         blendSlider.setDoubleClickReturnValue (true, static_cast<double> (param->convertFrom0to1 (param->getDefaultValue())));
+
+    // P-LOCK editing: keep the range, take the value from the selected note's lock.
+    if (knobsEditLocks)
+    {
+        blendAttachment.reset();
+        blendSlider.setDoubleClickReturnValue (false, 0.0);
+        refreshLockKnobs();
+    }
+}
+
+void FavKicksEditor::onBlendValueChanged()
+{
+    const int param = attachedBlendParam != nullptr ? NoteLocks::findParam (attachedBlendParam) : -1;
+    if (! knobsEditLocks || attachingControl || lockNote < 0 || param < 0)
+        return;
+
+    kickProcessor.setNoteLock (lockNote, param, static_cast<float> (blendSlider.getValue()));
+    if (! static_cast<bool> (blendSlider.getProperties()[kLockedProperty]))
+    {
+        blendSlider.getProperties().set (kLockedProperty, true);
+        blendSlider.repaint();
+    }
+    updateLockNoteButton();
 }
 
 void FavKicksEditor::updateWellForModel (int modelIndex)
@@ -505,19 +562,20 @@ void FavKicksEditor::updateWellForModel (int modelIndex)
     const bool isLinnDrum = (modelIndex == static_cast<int> (KickModelId::LinnDrum));
     const bool hasSlot = FavKicksProcessor::modelHasSlot (modelIndex);
     const bool slotLoaded = hasSlot && kickProcessor.isModelSlotLoaded (modelIndex);
-    const bool hasLayerA = isSample && kickProcessor.hasSampleLayer (0);
-    const bool hasLayerB = isSample && kickProcessor.hasSampleLayer (1);
+    const bool hasLayerA = isSample && kickProcessor.hasTabLayer (getShownTab(), 0);
+    const bool hasLayerB = isSample && kickProcessor.hasTabLayer (getShownTab(), 1);
+    const bool canLoad = ! knobsEditLocks;   // Loading always goes to the base sound
     const bool showBlend = is707 || slotLoaded || hasLayerB;
 
     loadErrorText.clear();
     loadSampleButton.setButtonText (isSample ? "Load A" : "Load kick");
-    loadSampleButton.setVisible (isSample || hasSlot);
+    loadSampleButton.setVisible (canLoad && (isSample || hasSlot));
     sampleNameLabel.setVisible (isSample || hasSlot);
     sampleNameLabel.setFont (Theme::monoFont (isSample ? 13.0f : 14.0f));
-    clearSlotButton.setVisible (slotLoaded);
+    clearSlotButton.setVisible (canLoad && slotLoaded);
 
     // Layer B becomes available once layer A is loaded
-    loadLayerBButton.setVisible (hasLayerA);
+    loadLayerBButton.setVisible (canLoad && hasLayerA);
     layerBNameLabel.setVisible (hasLayerA);
 
     builtInInfoLabel.setText (is707 ? "Two original 707 kick samples - blend them:"
@@ -589,8 +647,8 @@ void FavKicksEditor::layoutWell (int modelIndex)
 
 bool FavKicksEditor::isSampleTabActive (int tabIndex) const
 {
-    return getCurrentModel() == static_cast<int> (KickModelId::Sample)
-        && kickProcessor.getActiveSampleTab() == tabIndex;
+    return getShownModel() == static_cast<int> (KickModelId::Sample)
+        && getShownTab() == tabIndex;
 }
 
 void FavKicksEditor::rebuildUserTabKeys()
@@ -610,6 +668,13 @@ void FavKicksEditor::rebuildUserTabKeys()
         key->setButtonText (name);
         key->onClick = [this, i]
         {
+            if (knobsEditLocks)
+            {
+                kickProcessor.setNoteSource (lockNote, static_cast<int> (KickModelId::Sample), i);
+                updateNoteLockEditing();
+                return;
+            }
+
             kickProcessor.selectSampleTab (i);
             showSelectedModel (getCurrentModel());
         };
@@ -627,7 +692,7 @@ void FavKicksEditor::refreshKeyStates()
         userTabKeys[i]->setToggleState (isSampleTabActive (static_cast<int> (i)), juce::dontSendNotification);
 
     if (saveTabKey != nullptr)
-        saveTabKey->setVisible (isSampleTabActive (SampleTabs::kScratch) && kickProcessor.hasSampleLayer (0));
+        saveTabKey->setVisible (! knobsEditLocks && isSampleTabActive (SampleTabs::kScratch) && kickProcessor.hasSampleLayer (0));
 
     layoutKeys();
 }
@@ -913,7 +978,7 @@ void FavKicksEditor::timerCallback()
         updateLoopMode();
 
     // Keeps file names in sync, including when a session restores samples.
-    const int model = getCurrentModel();
+    const int model = getShownModel();
     juce::String text;
     juce::String textB;
 
@@ -924,8 +989,8 @@ void FavKicksEditor::timerCallback()
     }
     else
     {
-        const auto nameA = kickProcessor.getSampleLayerName (0);
-        const auto nameB = kickProcessor.getSampleLayerName (1);
+        const auto nameA = kickProcessor.getTabLayerName (getShownTab(), 0);
+        const auto nameB = kickProcessor.getTabLayerName (getShownTab(), 1);
         text = nameA.isEmpty() ? juce::String ("drop an audio file here") : nameA;
         textB = nameB.isEmpty() ? juce::String ("optional") : nameB;
     }
@@ -1044,7 +1109,7 @@ void FavKicksEditor::resized()
     // Key row (scrollable)
     layoutKeys();
 
-    layoutWell (getCurrentModel());
+    layoutWell (getShownModel());
 
     layoutKnobGroups();
 }
@@ -1074,6 +1139,7 @@ void FavKicksEditor::attachKnob (int knobIndex)
     auto& state = kickProcessor.getValueTreeState();
     auto& knob = knobs[static_cast<size_t> (knobIndex)];
     const char* paramId = paramIdForKnob (knobIndex);
+    const juce::ScopedValueSetter<bool> attaching (attachingControl, true);
     knob.attachment.reset();
 
     // Give the slider the new range and value first: otherwise the old value, clamped
@@ -1098,7 +1164,7 @@ void FavKicksEditor::onKnobValueChanged (int knobIndex)
 
     // P-LOCK editing: a knob move locks that value for the selected note.
     const int param = lockParamForKnob (knobIndex);
-    if (! knobsEditLocks || lockNote < 0 || param < 0)
+    if (! knobsEditLocks || attachingControl || lockNote < 0 || param < 0)
         return;
 
     auto& slider = knobs[static_cast<size_t> (knobIndex)].slider;
@@ -1140,7 +1206,26 @@ void FavKicksEditor::updateNoteLockEditing()
                 knob.slider.repaint();
             }
         }
+
+        // The well's crossfade fader works the same way.
+        if (shouldEdit)
+        {
+            blendAttachment.reset();
+            blendSlider.setDoubleClickReturnValue (false, 0.0);
+        }
+        else
+        {
+            const char* blendParam = attachedBlendParam;
+            attachedBlendParam = nullptr;
+            attachBlendSlider (blendParam);
+            blendSlider.getProperties().set (kLockedProperty, false);
+            blendSlider.repaint();
+        }
     }
+
+    // The keys and the well follow the note's source lock.
+    if (getShownModel() != lastShownModel || getShownTab() != lastShownTab)
+        showSelectedModel (getShownModel());
 
     refreshLockKnobs();
     updateLockNoteButton();
@@ -1180,6 +1265,22 @@ void FavKicksEditor::refreshLockKnobs()
 
     if (changed)
         repaint (0, kGroupsY, kWidth, getHeight() - kGroupsY);
+
+    // Crossfade fader of the well
+    const int blendParam = attachedBlendParam != nullptr ? NoteLocks::findParam (attachedBlendParam) : -1;
+    if (blendParam >= 0 && blendAttachment == nullptr)
+    {
+        const bool locked = kickProcessor.hasNoteLock (lockNote, blendParam);
+        const double value = locked ? static_cast<double> (kickProcessor.getNoteLock (lockNote, blendParam))
+                                    : static_cast<double> (state.getRawParameterValue (attachedBlendParam)->load());
+        if (std::abs (blendSlider.getValue() - value) > 1.0e-6 && ! blendSlider.isMouseButtonDown())
+            blendSlider.setValue (value, juce::dontSendNotification);
+        if (static_cast<bool> (blendSlider.getProperties()[kLockedProperty]) != locked)
+        {
+            blendSlider.getProperties().set (kLockedProperty, locked);
+            blendSlider.repaint();
+        }
+    }
 }
 
 void FavKicksEditor::updateLockNoteButton()
@@ -1220,6 +1321,11 @@ void FavKicksEditor::showLockNoteMenu()
         kickProcessor.clearNoteLocks (lockNote);
         updateNoteLockEditing();
     });
+    menu.addItem ("Play the base sound's model / tab", lockNote >= 0 && kickProcessor.getNoteSourceModel (lockNote) >= 0, false, [this]
+    {
+        kickProcessor.clearNoteSource (lockNote);
+        updateNoteLockEditing();
+    });
     menu.addSeparator();
     menu.addItem ("Clear the locks of every note", true, false, [this]
     {
@@ -1230,9 +1336,17 @@ void FavKicksEditor::showLockNoteMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lockNoteButton));
 }
 
-void FavKicksEditor::clearKnobLock (int knobIndex)
+int FavKicksEditor::lockParamForComponent (const juce::Component* component) const
 {
-    const int param = lockParamForKnob (knobIndex);
+    if (component == &blendSlider || (component != nullptr && blendSlider.isParentOf (component)))
+        return attachedBlendParam != nullptr ? NoteLocks::findParam (attachedBlendParam) : -1;
+
+    const int knobIndex = findKnob (component);
+    return knobIndex >= 0 ? lockParamForKnob (knobIndex) : -1;
+}
+
+void FavKicksEditor::clearLockParam (int param)
+{
     if (! knobsEditLocks || lockNote < 0 || param < 0)
         return;
 
@@ -1243,24 +1357,18 @@ void FavKicksEditor::clearKnobLock (int knobIndex)
 
 void FavKicksEditor::mouseDown (const juce::MouseEvent& e)
 {
-    const int knobIndex = findKnob (e.eventComponent);
-    if (knobIndex < 0 || ! e.mods.isPopupMenu() || ! knobsEditLocks)
-        return;
-
-    const int param = lockParamForKnob (knobIndex);
-    if (param < 0 || ! kickProcessor.hasNoteLock (lockNote, param))
+    const int param = lockParamForComponent (e.eventComponent);
+    if (param < 0 || ! e.mods.isPopupMenu() || ! knobsEditLocks || ! kickProcessor.hasNoteLock (lockNote, param))
         return;
 
     juce::PopupMenu menu;
-    menu.addItem ("Clear lock", [this, knobIndex] { clearKnobLock (knobIndex); });
+    menu.addItem ("Clear lock", [this, param] { clearLockParam (param); });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (e.eventComponent));
 }
 
 void FavKicksEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    const int knobIndex = findKnob (e.eventComponent);
-    if (knobIndex >= 0)
-        clearKnobLock (knobIndex);
+    clearLockParam (lockParamForComponent (e.eventComponent));
 }
 
 void FavKicksEditor::updateLoopMode()

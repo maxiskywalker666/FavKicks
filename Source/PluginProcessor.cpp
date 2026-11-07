@@ -31,12 +31,8 @@ FavKicksProcessor::FavKicksProcessor()
     loopSyncParam = parameters.getRawParameterValue (ParamIds::loopSync);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
     parameters.addParameterListener (ParamIds::bpm, this);
-    kick707MixParam = parameters.getRawParameterValue (ParamIds::kick707Mix);
     sampleBlendParam = parameters.getRawParameterValue (ParamIds::sampleBlend);
 
-    for (size_t i = 0; i < kNumModels; ++i)
-        if (const char* id = ParamIds::blendParamForModel (static_cast<int> (i)))
-            blendParams[i] = parameters.getRawParameterValue (id);
     keyTrackingParam = parameters.getRawParameterValue (ParamIds::keyTracking);
 
     formatManager.registerBasicFormats();
@@ -105,6 +101,40 @@ void FavKicksProcessor::applySoundValues (KickControls& c, const SoundValues& v)
 
     const float loopReleaseMs = v[NoteLocks::loopRelease];
     c.loopReleaseMs = loopReleaseMs >= ParamIds::loopReleaseOffMs - 0.05f ? 0.0f : loopReleaseMs;
+
+    // Crossfades: each depends on the model that plays
+    c.sampleMix = v[NoteLocks::sampleBlend];
+    c.builtInMix = (c.model == KickModelId::TR707) ? v[NoteLocks::kick707Mix] : 0.0f;
+    switch (c.model)
+    {
+        case KickModelId::TR808: c.layerMix = v[NoteLocks::blend808]; break;
+        case KickModelId::TR909: c.layerMix = v[NoteLocks::blend909]; break;
+        case KickModelId::TR606: c.layerMix = v[NoteLocks::blend606]; break;
+        case KickModelId::LinnDrum:
+        case KickModelId::TR707:
+        case KickModelId::Sample:
+        case KickModelId::Count:
+        default:                 c.layerMix = 0.0f; break;
+    }
+}
+
+void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<const KickSample>& sampleA,
+                                       const std::shared_ptr<const KickSample>& sampleB) const
+{
+    c.sample = sampleA;
+    c.sampleB = sampleB;
+    c.layerSample = audioThreadSlots[static_cast<size_t> (c.model)];
+
+    if (c.model == KickModelId::LinnDrum)
+    {
+        c.builtInSampleA = builtInSampleLinnDrum;
+        c.builtInSampleB = nullptr;
+    }
+    else
+    {
+        c.builtInSampleA = builtInSample707Kick1;
+        c.builtInSampleB = builtInSample707Kick2;
+    }
 }
 
 void FavKicksProcessor::startNote (int note, float velocity, const KickControls& baseControls)
@@ -113,10 +143,11 @@ void FavKicksProcessor::startNote (int note, float velocity, const KickControls&
     noteOnCount.fetch_add (1);
     visualizerFeed.hits.fetch_add (1);
 
-    // P-LOCK: a note with locks plays the base sound with its locked values.
+    // P-LOCK: a note with locks plays the base sound with its locked values,
+    // and with its own model or tab when it has a source lock.
     const auto& table = (baseControls.model == KickModelId::Sample && audioThreadTabLocks != nullptr) ? audioThreadTabLocks
                                                                                                       : audioThreadSessionLocks;
-    if (noteLocksParam->load() <= 0.5f || table == nullptr || ! table->hasAnyLock (note))
+    if (noteLocksParam->load() <= 0.5f || table == nullptr || ! table->locks.hasAnyLock (note))
     {
         engine.noteOn (note, velocity);
         return;
@@ -124,11 +155,18 @@ void FavKicksProcessor::startNote (int note, float velocity, const KickControls&
 
     auto values = baseSoundValues;
     for (int i = 0; i < NoteLocks::numParams; ++i)
-        if (table->has (note, i))
-            values[static_cast<size_t> (i)] = table->get (note, i);
+        if (table->locks.has (note, i))
+            values[static_cast<size_t> (i)] = table->locks.get (note, i);
 
     KickControls locked = baseControls;
+    const auto& source = table->sources[static_cast<size_t> (note)];
+    if (source.model >= 0)
+    {
+        locked.model = static_cast<KickModelId> (source.model);
+        assignSamples (locked, source.sampleA, source.sampleB);
+    }
     applySoundValues (locked, values);
+
     engine.setControls (locked);
     engine.noteOn (note, velocity);
     engine.setControls (baseControls);   // The voice captured its controls at trigger time
@@ -156,33 +194,16 @@ KickControls FavKicksProcessor::readControls()
     }
 
     // Pick up newly loaded samples; if the lock is busy, keep the previous ones for this block.
-    const auto modelIndex = static_cast<size_t> (c.model);
     {
         const juce::SpinLock::ScopedTryLockType lock (sampleLock);
         if (lock.isLocked())
         {
             audioThreadSampleA = currentSampleA;
             audioThreadSampleB = currentSampleB;
-            audioThreadLayer = modelSlots[modelIndex];
+            audioThreadSlots = modelSlots;
         }
     }
-    c.sample = audioThreadSampleA;
-    c.sampleB = audioThreadSampleB;
-    c.sampleMix = sampleBlendParam->load();
-    c.layerSample = audioThreadLayer;
-    c.layerMix = (blendParams[modelIndex] != nullptr) ? blendParams[modelIndex]->load() : 0.0f;
-    if (c.model == KickModelId::LinnDrum)
-    {
-        c.builtInSampleA = builtInSampleLinnDrum;
-        c.builtInSampleB = nullptr;
-        c.builtInMix = 0.0f;
-    }
-    else
-    {
-        c.builtInSampleA = builtInSample707Kick1;
-        c.builtInSampleB = builtInSample707Kick2;
-        c.builtInMix = kick707MixParam->load();
-    }
+    assignSamples (c, audioThreadSampleA, audioThreadSampleB);
 
     return c;
 }
@@ -438,9 +459,13 @@ void FavKicksProcessor::publishActiveTab()
         if (sample != nullptr && std::find (retainedSamples.begin(), retainedSamples.end(), sample) == retainedSamples.end())
             retainedSamples.push_back (sample);
 
-    const juce::SpinLock::ScopedLockType lock (sampleLock);
-    currentSampleA = std::move (layerA);
-    currentSampleB = std::move (layerB);
+    {
+        const juce::SpinLock::ScopedLockType lock (sampleLock);
+        currentSampleA = std::move (layerA);
+        currentSampleB = std::move (layerB);
+    }
+
+    publishNoteLocks();   // Notes locked to a tab follow its new samples
 }
 
 bool FavKicksProcessor::loadSampleLayer (int layer, const juce::File& file)
@@ -664,8 +689,8 @@ void FavKicksProcessor::timerCallback()
 
     // Note locks: write pending tab edits, release copies the audio thread no longer holds.
     flushTabLocks();
-    std::shared_ptr<const NoteLocks> currentSessionLocks;
-    std::shared_ptr<const NoteLocks> currentTabLocks;
+    std::shared_ptr<const PublishedLocks> currentSessionLocks;
+    std::shared_ptr<const PublishedLocks> currentTabLocks;
     {
         const juce::SpinLock::ScopedLockType lock (noteLockLock);
         currentSessionLocks = publishedSessionLocks;
@@ -763,8 +788,8 @@ void FavKicksProcessor::publishNoteLocks()
 {
     const bool tabActive = sampleTabs.getActive() != SampleTabs::kScratch;
 
-    auto session = std::make_shared<const NoteLocks> (sessionLocks);
-    auto tab = tabActive ? std::make_shared<const NoteLocks> (tabLocks) : nullptr;
+    auto session = makePublished (sessionLocks);
+    auto tab = tabActive ? makePublished (tabLocks) : nullptr;
     retainedNoteLocks.push_back (session);
     if (tab != nullptr)
         retainedNoteLocks.push_back (tab);
@@ -772,6 +797,75 @@ void FavKicksProcessor::publishNoteLocks()
     const juce::SpinLock::ScopedLockType lock (noteLockLock);
     publishedSessionLocks = std::move (session);
     publishedTabLocks = std::move (tab);
+}
+
+std::shared_ptr<const FavKicksProcessor::PublishedLocks> FavKicksProcessor::makePublished (const NoteLocks& locks) const
+{
+    auto published = std::make_shared<PublishedLocks>();
+    published->locks = locks;
+
+    for (int note = 0; note < NoteLocks::kNumNotes; ++note)
+    {
+        if (! locks.hasSource (note))
+            continue;
+
+        auto& source = published->sources[static_cast<size_t> (note)];
+        source.model = locks.getSourceModel (note);
+        if (source.model == static_cast<int> (KickModelId::Sample))
+        {
+            // A deleted tab falls back to the base sound's source.
+            const auto tabId = locks.getSourceTabId (note);
+            const int tab = tabId.isEmpty() ? SampleTabs::kScratch : sampleTabs.findSavedById (tabId);
+            if (tabId.isNotEmpty() && tab < 0)
+            {
+                source.model = -1;
+                continue;
+            }
+            source.sampleA = sampleTabs.getLayerOf (tab, 0);
+            source.sampleB = sampleTabs.getLayerOf (tab, 1);
+        }
+    }
+
+    return published;
+}
+
+void FavKicksProcessor::setNoteSource (int note, int model, int tabIndex)
+{
+    const bool isSample = model == static_cast<int> (KickModelId::Sample);
+    editableLocks().setSource (note, model, isSample ? sampleTabs.getSavedId (tabIndex) : juce::String());
+
+    // The tab's own A/B blend goes with it.
+    if (isSample)
+        editableLocks().set (note, NoteLocks::sampleBlend, sampleTabs.getBlendOf (tabIndex));
+
+    markLocksEdited();
+}
+
+void FavKicksProcessor::clearNoteSource (int note)
+{
+    editableLocks().clearSource (note);
+    markLocksEdited();
+}
+
+int FavKicksProcessor::getNoteSourceModel (int note) const
+{
+    return editableLocks().getSourceModel (note);
+}
+
+int FavKicksProcessor::getNoteSourceTab (int note) const
+{
+    const auto tabId = editableLocks().getSourceTabId (note);
+    return tabId.isEmpty() ? SampleTabs::kScratch : sampleTabs.findSavedById (tabId);
+}
+
+bool FavKicksProcessor::hasTabLayer (int tabIndex, int layer) const
+{
+    return sampleTabs.getLayerOf (tabIndex, layer) != nullptr;
+}
+
+juce::String FavKicksProcessor::getTabLayerName (int tabIndex, int layer) const
+{
+    return sampleTabs.getLayerNameOf (tabIndex, layer);
 }
 
 void FavKicksProcessor::flushTabLocks()

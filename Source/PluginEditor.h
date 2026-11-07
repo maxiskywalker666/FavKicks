@@ -108,12 +108,22 @@ private:
     void refreshLockKnobs();
     void updateLockNoteButton();
     void showLockNoteMenu();
-    void clearKnobLock (int knobIndex);
     int findKnob (const juce::Component* component) const;   // -1 if not a knob slider
     int lockParamForKnob (int knobIndex) const;               // NoteLocks param, or -1
     const char* paramIdForKnob (int knobIndex) const;
     void attachKnob (int knobIndex);
     void onKnobValueChanged (int knobIndex);
+    void onBlendValueChanged();
+    void clearLockParam (int param);
+    int lockParamForComponent (const juce::Component* component) const;   // Knob or blend fader, -1 otherwise
+
+    // Model and tab shown by the keys and the well: the selected note's source lock
+    // while editing P-LOCKs, otherwise the base sound's.
+    int getShownModel() const;
+    int getShownTab() const;
+    bool attachingControl = false;   // Attachments set values: those are not P-LOCK edits
+    int lastShownModel = -2;
+    int lastShownTab = -2;
 
     juce::TextButton hitButton { "Hit" };
     juce::TextButton resetButton { "Reset" };
