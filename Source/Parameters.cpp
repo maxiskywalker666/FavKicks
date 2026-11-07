@@ -196,6 +196,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::filterRelease, 1 }, "Filter Release",
         timeRange (1.0f, 10000.0f, 500.0f), 300.0f, timeAttributes()));
 
+    // Loop: restart the kick every n ms (top of the range = off), repeats fade over Loop Release
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::loopLength, 1 }, "Loop",
+        timeRange (5.0f, ParamIds::loopLengthOffMs, 120.0f), ParamIds::loopLengthOffMs,
+        juce::AudioParameterFloatAttributes()
+            .withLabel ("ms")
+            .withStringFromValueFunction ([] (float ms, int)
+            {
+                return ms >= ParamIds::loopLengthOffMs - 0.05f ? juce::String ("off") : juce::String (juce::roundToInt (ms)) + " ms";
+            })
+            .withValueFromStringFunction ([] (const juce::String& text)
+            {
+                return text.trim().equalsIgnoreCase ("off") ? ParamIds::loopLengthOffMs : parseNumber (text);
+            })));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::loopRelease, 1 }, "Loop Release",
+        timeRange (10.0f, 10000.0f, 800.0f), 1000.0f, timeAttributes()));
+
     // 707 only: crossfade between the machine's kick 1 (0) and kick 2 (1)
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::kick707Mix, 1 }, "707 Kick 1/2",
         NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f, amountAttributes()));

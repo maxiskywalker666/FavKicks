@@ -14,6 +14,7 @@ namespace
     constexpr float kToneBypassHz = 19000.0f;      // Tone cutoffs at or above this skip the filter
     constexpr float kFilterEnvOctaves = 6.0f;      // Filter envelope depth at +/-1
     constexpr int kFilterUpdateInterval = 4;       // Samples between filter coefficient updates
+    constexpr float kLoopFadeMs = 1.0f;            // Fade at the end of each loop
 
     float dbToGain (float db)
     {
@@ -121,6 +122,14 @@ void KickVoice::trigger (const KickControls& controls, float velocity, int midiN
     ampEnvelope.setSettings (controls.ampEnvelope);
     ampEnvelope.noteOn();
     playingNote = midiNote;
+
+    // Loop
+    loopEnabled = controls.loopLengthMs > 0.0f;
+    loopLengthSamples = std::max (2, static_cast<int> (controls.loopLengthMs * 0.001f * static_cast<float> (sampleRate)));
+    loopFadeSamples = std::clamp (static_cast<int> (kLoopFadeMs * 0.001f * static_cast<float> (sampleRate)), 1, loopLengthSamples / 4 + 1);
+    loopCounter = 0;
+    loopGain = 1.0f;
+    loopGainCoeff = loopEnabled ? exponentialDecayCoeff (std::max (controls.loopReleaseMs, 1.0f) / 6.9078f, sampleRate) : 1.0f;
 
     // Level and velocity
     const float velocityGain = 1.0f - controls.velocitySensitivity * (1.0f - std::clamp (velocity, 0.0f, 1.0f));
@@ -247,6 +256,29 @@ bool KickVoice::setUpSampleBody (const KickModelSpec& spec, const KickControls& 
     return true;
 }
 
+void KickVoice::restartBody()
+{
+    // Body, click and layer start again; the tone, filter, compressor and the
+    // envelopes keep running, so the repeats flow through the same processing.
+    phase = 0.0;
+    samplePosition = 0.0;
+    sampleFinished = false;
+    pitchEnv = 1.0f;
+    ampEnv = 1.0f;
+    sampleCounter = 0;
+
+    clickEnv = 1.0f;
+    clickHighpass.reset();
+    noise.seed (0x9E3779B9u);
+
+    if (layer != nullptr)
+    {
+        layerPosition = 0.0;
+        layerEnv = 1.0f;
+        layerFinished = false;
+    }
+}
+
 void KickVoice::noteOff (int note)
 {
     if (active && note == playingNote)
@@ -322,6 +354,22 @@ float KickVoice::nextSampleBody()
 
 float KickVoice::renderSample()
 {
+    // Loop: fade out just before the end of the loop, then start the kick again.
+    float loopFade = 1.0f;
+    if (loopEnabled)
+    {
+        if (loopCounter >= loopLengthSamples)
+        {
+            loopCounter = 0;
+            restartBody();
+        }
+
+        const int remaining = loopLengthSamples - loopCounter;
+        if (remaining < loopFadeSamples)
+            loopFade = static_cast<float> (remaining) / static_cast<float> (loopFadeSamples);
+        ++loopCounter;
+    }
+
     const float body = sampleMode ? nextSampleBody() : nextSynthBody();
     pitchEnv *= pitchEnvCoeff;
 
@@ -333,6 +381,8 @@ float KickVoice::renderSample()
 
     if (layer != nullptr)
         x = synthGain * x + layerGain * nextLayerSample() * attackGain;
+
+    x *= loopFade;
 
     // Attack click
     if (clickEnv > kSilenceThreshold)
@@ -383,6 +433,15 @@ float KickVoice::renderSample()
     x *= ampEnvelope.next();
     x *= outputGain;
 
+    // Loop release: the repeats fade out, then the voice ends.
+    if (loopEnabled)
+    {
+        x *= loopGain;
+        loopGain *= loopGainCoeff;
+        if (loopGain < kSilenceThreshold)
+            active = false;
+    }
+
     // Voice stealing fade
     if (releasing)
     {
@@ -394,7 +453,7 @@ float KickVoice::renderSample()
 
     const bool bodyDone = sampleMode ? (sampleFinished || ampEnv < kSilenceThreshold)
                                      : (ampEnv < kSilenceThreshold && (layer == nullptr || layerFinished));
-    if ((bodyDone && clickEnv < kSilenceThreshold) || ! ampEnvelope.isActive())
+    if ((bodyDone && clickEnv < kSilenceThreshold && ! loopEnabled) || ! ampEnvelope.isActive())
         active = false;
 
     return x;

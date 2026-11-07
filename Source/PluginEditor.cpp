@@ -70,7 +70,9 @@ namespace
         { ParamIds::filterAttack,  "Attack" },     // 15 FILTER ENVELOPE
         { ParamIds::filterDecay,   "Decay" },      // 16
         { ParamIds::filterSustain, "Sustain" },    // 17
-        { ParamIds::filterRelease, "Release" }     // 18
+        { ParamIds::filterRelease, "Release" },    // 18
+        { ParamIds::loopLength,    "Loop" },       // 19 LOOP
+        { ParamIds::loopRelease,   "Release" }     // 20
     };
 
     constexpr int kAmpEnvelopeFirstKnob = 7;
@@ -94,15 +96,17 @@ namespace
         std::array<int, 6> slots;           // Knob indices, or kKeyTrackSlot
         GroupPreview preview;
         int previewFirstKnob;               // First knob the preview reads
+        bool faders;                        // Vertical faders instead of knobs
     };
 
     const KnobGroup kKnobGroups[] =
     {
-        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, GroupPreview::none,           -1 },
-        { "EXTRAS",          1, 2, { 5, 6 },                          GroupPreview::none,           -1 },
-        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelopeScreen, kAmpEnvelopeFirstKnob },
-        { "FILTER",          2, 4, { 11, 12, 13, 14 },                GroupPreview::filterResponse, kFilterFirstKnob },
-        { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                GroupPreview::envelope,       kFilterEnvelopeFirstKnob }
+        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot }, GroupPreview::none,           -1,                       false },
+        { "LOOP",            0, 2, { 19, 20 },                        GroupPreview::none,           -1,                       true },
+        { "EXTRAS",          1, 2, { 5, 6 },                          GroupPreview::none,           -1,                       false },
+        { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelopeScreen, kAmpEnvelopeFirstKnob,    true },
+        { "FILTER",          2, 4, { 11, 12, 13, 14 },                GroupPreview::filterResponse, kFilterFirstKnob,         false },
+        { "FILTER ENVELOPE", 2, 4, { 15, 16, 17, 18 },                GroupPreview::envelope,       kFilterEnvelopeFirstKnob, false }
     };
 
     // Panel bounds of every group, computed from the layout above
@@ -286,9 +290,9 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     for (size_t i = 0; i < knobs.size(); ++i)
         setUpKnob (knobs[i], kKnobInfos[i].paramId, kKnobInfos[i].title);
 
-    // Groups with an envelope screen use vertical faders instead of knobs.
+    // Some groups use vertical faders instead of knobs.
     for (const auto& group : kKnobGroups)
-        if (group.preview == GroupPreview::envelopeScreen)
+        if (group.faders)
             for (int i = 0; i < group.numSlots; ++i)
                 if (group.slots[static_cast<size_t> (i)] != kKeyTrackSlot)
                     knobs[static_cast<size_t> (group.slots[static_cast<size_t> (i)])].slider.setSliderStyle (juce::Slider::LinearVertical);

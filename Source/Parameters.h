@@ -29,6 +29,9 @@ namespace ParamIds
     inline constexpr const char* filterDecay = "filterDecay";
     inline constexpr const char* filterSustain = "filterSustain";
     inline constexpr const char* filterRelease = "filterRelease";
+    inline constexpr const char* loopLength = "loopLength";
+    inline constexpr const char* loopRelease = "loopRelease";
+    inline constexpr float loopLengthOffMs = 1000.0f;   // Loop fader at the top: loop off
     inline constexpr const char* bpm = "bpm";
     inline constexpr const char* kick707Mix = "kick707Mix";
 

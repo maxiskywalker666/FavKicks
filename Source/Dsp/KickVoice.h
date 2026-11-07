@@ -28,6 +28,7 @@ private:
     void setUpLayer (const KickControls& controls, float semitoneOffset);
     float nextLayerSample();
 
+    void restartBody();   // Loop: plays the kick again from the start
     float renderSample();
     float nextSynthBody();
     float nextSampleBody();
@@ -109,6 +110,14 @@ private:
     int playingNote = -1;
 
     float outputGain = 1.0f;
+
+    // Loop
+    bool loopEnabled = false;
+    int loopLengthSamples = 0;
+    int loopFadeSamples = 1;   // Fade-out before each restart, avoids a click
+    int loopCounter = 0;
+    float loopGain = 1.0f;
+    float loopGainCoeff = 1.0f;
 
     // Voice stealing fade-out
     bool releasing = false;

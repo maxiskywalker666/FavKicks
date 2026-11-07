@@ -170,6 +170,8 @@ private:
     std::atomic<float>* filterDecayParam = nullptr;
     std::atomic<float>* filterSustainParam = nullptr;
     std::atomic<float>* filterReleaseParam = nullptr;
+    std::atomic<float>* loopLengthParam = nullptr;
+    std::atomic<float>* loopReleaseParam = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksProcessor)
 };

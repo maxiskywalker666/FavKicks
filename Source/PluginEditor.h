@@ -43,7 +43,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
-    static constexpr int kNumKnobs = 19;
+    static constexpr int kNumKnobs = 21;
     static constexpr int kNumModels = 6;
 
     void setUpKnob (Knob& knob, const char* paramId, const juce::String& title);

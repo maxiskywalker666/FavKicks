@@ -35,6 +35,11 @@ struct KickControls
     float filterEnvAmount = 0.0f;       // -1..+1, scaled to +/- kFilterEnvOctaves
     Envelope::Settings filterEnvelope { 0.0f, 300.0f, 0.0f, 300.0f };
 
+    // Loop: the kick restarts every loopLengthMs (0 = off), cut to that length.
+    // loopReleaseMs is the time the repeats take to fade out (-60 dB).
+    float loopLengthMs = 0.0f;
+    float loopReleaseMs = 1000.0f;
+
     // Sample used by the Sample model (may be null). Owned and kept alive by the processor.
     std::shared_ptr<const KickSample> sample;
     std::shared_ptr<const KickSample> sampleB;   // Optional second layer of the Sample model

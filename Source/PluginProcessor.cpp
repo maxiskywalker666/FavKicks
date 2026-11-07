@@ -43,6 +43,8 @@ FavKicksProcessor::FavKicksProcessor()
     filterDecayParam = parameters.getRawParameterValue (ParamIds::filterDecay);
     filterSustainParam = parameters.getRawParameterValue (ParamIds::filterSustain);
     filterReleaseParam = parameters.getRawParameterValue (ParamIds::filterRelease);
+    loopLengthParam = parameters.getRawParameterValue (ParamIds::loopLength);
+    loopReleaseParam = parameters.getRawParameterValue (ParamIds::loopRelease);
     compressParam = parameters.getRawParameterValue (ParamIds::compress);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
     parameters.addParameterListener (ParamIds::bpm, this);
@@ -106,6 +108,10 @@ KickControls FavKicksProcessor::readControls()
     c.filterResonance = filterResoParam->load();
     c.filterEnvAmount = filterEnvParam->load();
     c.filterEnvelope = { filterAttackParam->load(), filterDecayParam->load(), filterSustainParam->load(), filterReleaseParam->load() };
+
+    const float loopMs = loopLengthParam->load();
+    c.loopLengthMs = loopMs >= ParamIds::loopLengthOffMs - 0.05f ? 0.0f : loopMs;
+    c.loopReleaseMs = loopReleaseParam->load();
 
     // Pick up newly loaded samples; if the lock is busy, keep the previous ones for this block.
     const auto modelIndex = static_cast<size_t> (c.model);
