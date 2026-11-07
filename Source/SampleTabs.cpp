@@ -5,7 +5,7 @@
 namespace
 {
     constexpr const char* kInfoFileName = "tab.xml";
-    constexpr const char* kInfoTag = "KickLabTab";
+    constexpr const char* kInfoTag = "KickLabTab";   // Kept from the KickLab days so existing tabs load
 }
 
 SampleTabs::SampleTabs (Loader loader)
@@ -13,13 +13,25 @@ SampleTabs::SampleTabs (Loader loader)
 {
 }
 
-juce::File SampleTabs::getTabsFolder()
+juce::File SampleTabs::getAppDataFolder()
 {
     auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
    #if JUCE_MAC
     base = base.getChildFile ("Application Support");
    #endif
-    return base.getChildFile ("KickLab").getChildFile ("Tabs");
+
+    // The plugin used to be called KickLab: move its saved tabs and slots over once.
+    const auto folder = base.getChildFile ("FavKicks");
+    const auto oldFolder = base.getChildFile ("KickLab");
+    if (! folder.exists() && oldFolder.isDirectory())
+        oldFolder.moveFileTo (folder);
+
+    return folder;
+}
+
+juce::File SampleTabs::getTabsFolder()
+{
+    return getAppDataFolder().getChildFile ("Tabs");
 }
 
 juce::String SampleTabs::layerPrefix (int layer)

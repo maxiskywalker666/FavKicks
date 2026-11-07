@@ -17,8 +17,9 @@ namespace
     constexpr const char* kActiveTabProperty = "activeTab";       // Id of the selected saved tab
 }
 
-KickLabProcessor::KickLabProcessor()
+FavKicksProcessor::FavKicksProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      // State tree type kept from the KickLab days so older sessions still load
       parameters (*this, nullptr, "KickLabState", createParameterLayout()),
       sampleTabs ([this] (const juce::File& file) { return readSampleFile (file); })
 {
@@ -49,12 +50,12 @@ KickLabProcessor::KickLabProcessor()
     startTimer (1000);
 }
 
-KickLabProcessor::~KickLabProcessor()
+FavKicksProcessor::~FavKicksProcessor()
 {
     stopTimer();
 }
 
-void KickLabProcessor::prepareToPlay (double sampleRate, int)
+void FavKicksProcessor::prepareToPlay (double sampleRate, int)
 {
     engine.prepare (sampleRate);
     currentSampleRate = sampleRate;
@@ -63,17 +64,17 @@ void KickLabProcessor::prepareToPlay (double sampleRate, int)
     combinedMidi.ensureSize (4096);
 }
 
-void KickLabProcessor::releaseResources()
+void FavKicksProcessor::releaseResources()
 {
 }
 
-bool KickLabProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+bool FavKicksProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto& out = layouts.getMainOutputChannelSet();
     return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
 }
 
-KickControls KickLabProcessor::readControls()
+KickControls FavKicksProcessor::readControls()
 {
     KickControls c;
     c.model = static_cast<KickModelId> (juce::jlimit (0, getNumKickModels() - 1,
@@ -113,7 +114,7 @@ KickControls KickLabProcessor::readControls()
     return c;
 }
 
-void KickLabProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
 
@@ -163,7 +164,7 @@ void KickLabProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
 }
 
-void KickLabProcessor::updateVisualizerFeed (const float* samples, int numSamples)
+void FavKicksProcessor::updateVisualizerFeed (const float* samples, int numSamples)
 {
     float peak = 0.0f;
     for (int i = 0; i < numSamples; ++i)
@@ -177,27 +178,27 @@ void KickLabProcessor::updateVisualizerFeed (const float* samples, int numSample
         visualizerFeed.bandRms[b].store (bands[b]);
 }
 
-VisualizerFeed& KickLabProcessor::getVisualizerFeed()
+VisualizerFeed& FavKicksProcessor::getVisualizerFeed()
 {
     return visualizerFeed;
 }
 
-void KickLabProcessor::requestAuditionHit()
+void FavKicksProcessor::requestAuditionHit()
 {
     auditionPending.store (true);
 }
 
-void KickLabProcessor::setPlayerRunning (bool shouldRun)
+void FavKicksProcessor::setPlayerRunning (bool shouldRun)
 {
     playerRunning.store (shouldRun);
 }
 
-bool KickLabProcessor::isPlayerRunning() const
+bool FavKicksProcessor::isPlayerRunning() const
 {
     return playerRunning.load();
 }
 
-void KickLabProcessor::addPlayerHits (int numSamples)
+void FavKicksProcessor::addPlayerHits (int numSamples)
 {
     if (! playerRunning.load())
     {
@@ -224,7 +225,7 @@ void KickLabProcessor::addPlayerHits (int numSamples)
     samplesUntilNextBeat -= static_cast<double> (numSamples);
 }
 
-std::shared_ptr<const KickSample> KickLabProcessor::readMonoSample (juce::AudioFormatReader& reader) const
+std::shared_ptr<const KickSample> FavKicksProcessor::readMonoSample (juce::AudioFormatReader& reader) const
 {
     if (reader.lengthInSamples <= 0 || reader.sampleRate <= 0.0 || reader.numChannels == 0)
         return nullptr;
@@ -253,7 +254,7 @@ std::shared_ptr<const KickSample> KickLabProcessor::readMonoSample (juce::AudioF
     return newSample;
 }
 
-std::shared_ptr<KickSample> KickLabProcessor::readEmbeddedWav (const void* data, int size) const
+std::shared_ptr<KickSample> FavKicksProcessor::readEmbeddedWav (const void* data, int size) const
 {
     auto stream = std::make_unique<juce::MemoryInputStream> (data, static_cast<size_t> (size), false);
     juce::WavAudioFormat wavFormat;
@@ -266,7 +267,7 @@ std::shared_ptr<KickSample> KickLabProcessor::readEmbeddedWav (const void* data,
     return decoded != nullptr ? std::make_shared<KickSample> (*decoded) : nullptr;
 }
 
-void KickLabProcessor::loadBuiltInSamples()
+void FavKicksProcessor::loadBuiltInSamples()
 {
     auto kick1 = readEmbeddedWav (BinaryData::TR707Kick_wav, BinaryData::TR707Kick_wavSize);
     auto kick2 = readEmbeddedWav (BinaryData::TR707Kick2_wav, BinaryData::TR707Kick2_wavSize);
@@ -280,13 +281,13 @@ void KickLabProcessor::loadBuiltInSamples()
     builtInSample707Kick2 = kick2;
 }
 
-std::shared_ptr<const KickSample> KickLabProcessor::readSampleFile (const juce::File& file)
+std::shared_ptr<const KickSample> FavKicksProcessor::readSampleFile (const juce::File& file)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
     return reader != nullptr ? readMonoSample (*reader) : nullptr;
 }
 
-void KickLabProcessor::publishActiveTab()
+void FavKicksProcessor::publishActiveTab()
 {
     auto layerA = sampleTabs.getLayer (0);
     auto layerB = sampleTabs.getLayer (1);
@@ -300,7 +301,7 @@ void KickLabProcessor::publishActiveTab()
     currentSampleB = std::move (layerB);
 }
 
-bool KickLabProcessor::loadSampleLayer (int layer, const juce::File& file)
+bool FavKicksProcessor::loadSampleLayer (int layer, const juce::File& file)
 {
     if (! sampleTabs.loadLayer (layer, file))
         return false;
@@ -309,32 +310,32 @@ bool KickLabProcessor::loadSampleLayer (int layer, const juce::File& file)
     return true;
 }
 
-juce::String KickLabProcessor::getSampleLayerName (int layer) const
+juce::String FavKicksProcessor::getSampleLayerName (int layer) const
 {
     return sampleTabs.getLayerName (layer);
 }
 
-bool KickLabProcessor::hasSampleLayer (int layer) const
+bool FavKicksProcessor::hasSampleLayer (int layer) const
 {
     return sampleTabs.getLayer (layer) != nullptr;
 }
 
-int KickLabProcessor::getNumSavedTabs() const
+int FavKicksProcessor::getNumSavedTabs() const
 {
     return sampleTabs.getNumSaved();
 }
 
-juce::String KickLabProcessor::getSavedTabName (int tabIndex) const
+juce::String FavKicksProcessor::getSavedTabName (int tabIndex) const
 {
     return sampleTabs.getSavedName (tabIndex);
 }
 
-int KickLabProcessor::getActiveSampleTab() const
+int FavKicksProcessor::getActiveSampleTab() const
 {
     return sampleTabs.getActive();
 }
 
-void KickLabProcessor::selectSampleTab (int tabIndex)
+void FavKicksProcessor::selectSampleTab (int tabIndex)
 {
     sampleTabs.setActive (tabIndex);
     publishActiveTab();
@@ -355,7 +356,7 @@ void KickLabProcessor::selectSampleTab (int tabIndex)
     }
 }
 
-int KickLabProcessor::saveSampleTabAs (const juce::String& name)
+int FavKicksProcessor::saveSampleTabAs (const juce::String& name)
 {
     sampleTabs.setBlend (sampleBlendParam->load());
     const int index = sampleTabs.saveScratchAs (name);
@@ -364,12 +365,12 @@ int KickLabProcessor::saveSampleTabAs (const juce::String& name)
     return index;
 }
 
-void KickLabProcessor::renameSavedTab (int tabIndex, const juce::String& newName)
+void FavKicksProcessor::renameSavedTab (int tabIndex, const juce::String& newName)
 {
     sampleTabs.renameSaved (tabIndex, newName);
 }
 
-void KickLabProcessor::deleteSavedTab (int tabIndex)
+void FavKicksProcessor::deleteSavedTab (int tabIndex)
 {
     const bool wasActive = (sampleTabs.getActive() == tabIndex);
     sampleTabs.deleteSaved (tabIndex);
@@ -380,27 +381,23 @@ void KickLabProcessor::deleteSavedTab (int tabIndex)
         publishActiveTab();
 }
 
-bool KickLabProcessor::modelHasSlot (int modelIndex)
+bool FavKicksProcessor::modelHasSlot (int modelIndex)
 {
     return ParamIds::blendParamForModel (modelIndex) != nullptr;
 }
 
-juce::File KickLabProcessor::getSlotFolder()
+juce::File FavKicksProcessor::getSlotFolder()
 {
-    auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
-   #if JUCE_MAC
-    base = base.getChildFile ("Application Support");
-   #endif
-    return base.getChildFile ("KickLab").getChildFile ("Slots");
+    return SampleTabs::getAppDataFolder().getChildFile ("Slots");
 }
 
-juce::String KickLabProcessor::getSlotKey (int modelIndex)
+juce::String FavKicksProcessor::getSlotKey (int modelIndex)
 {
     // File-safe model name, e.g. "CR-78" -> "CR78"
     return juce::String (getKickModelSpec (modelIndex).name).retainCharacters ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
 }
 
-juce::File KickLabProcessor::findSlotFile (int modelIndex) const
+juce::File FavKicksProcessor::findSlotFile (int modelIndex) const
 {
     // A slot file is stored as "<key>__<original file name>".
     const auto prefix = getSlotKey (modelIndex) + "__";
@@ -410,7 +407,7 @@ juce::File KickLabProcessor::findSlotFile (int modelIndex) const
     return {};
 }
 
-void KickLabProcessor::loadSlotsFromDisk()
+void FavKicksProcessor::loadSlotsFromDisk()
 {
     for (int model = 0; model < static_cast<int> (kNumModels); ++model)
     {
@@ -433,7 +430,7 @@ void KickLabProcessor::loadSlotsFromDisk()
     }
 }
 
-void KickLabProcessor::publishSlot (int modelIndex, std::shared_ptr<const KickSample> sample)
+void FavKicksProcessor::publishSlot (int modelIndex, std::shared_ptr<const KickSample> sample)
 {
     if (sample != nullptr)
         retainedSamples.push_back (sample);
@@ -442,7 +439,7 @@ void KickLabProcessor::publishSlot (int modelIndex, std::shared_ptr<const KickSa
     modelSlots[static_cast<size_t> (modelIndex)] = std::move (sample);
 }
 
-bool KickLabProcessor::loadModelSlot (int modelIndex, const juce::File& file)
+bool FavKicksProcessor::loadModelSlot (int modelIndex, const juce::File& file)
 {
     if (! modelHasSlot (modelIndex))
         return false;
@@ -463,14 +460,16 @@ bool KickLabProcessor::loadModelSlot (int modelIndex, const juce::File& file)
 
     const auto copy = folder.getChildFile (getSlotKey (modelIndex) + "__" + file.getFileName());
     if (! file.copyFileTo (copy))
-        DBG ("KickLab: could not copy the slot sample to " + copy.getFullPathName());
+    {
+        DBG ("FavKicks: could not copy the slot sample to " + copy.getFullPathName());
+    }
 
     publishSlot (modelIndex, sample);
     modelSlotNames[static_cast<size_t> (modelIndex)] = file.getFileName();
     return true;
 }
 
-void KickLabProcessor::clearModelSlot (int modelIndex)
+void FavKicksProcessor::clearModelSlot (int modelIndex)
 {
     if (! modelHasSlot (modelIndex))
         return;
@@ -482,17 +481,17 @@ void KickLabProcessor::clearModelSlot (int modelIndex)
     modelSlotNames[static_cast<size_t> (modelIndex)].clear();
 }
 
-bool KickLabProcessor::isModelSlotLoaded (int modelIndex) const
+bool FavKicksProcessor::isModelSlotLoaded (int modelIndex) const
 {
     return modelHasSlot (modelIndex) && modelSlotNames[static_cast<size_t> (modelIndex)].isNotEmpty();
 }
 
-juce::String KickLabProcessor::getModelSlotName (int modelIndex) const
+juce::String FavKicksProcessor::getModelSlotName (int modelIndex) const
 {
     return modelHasSlot (modelIndex) ? modelSlotNames[static_cast<size_t> (modelIndex)] : juce::String();
 }
 
-void KickLabProcessor::timerCallback()
+void FavKicksProcessor::timerCallback()
 {
     // Release samples that nobody uses any more: only this list still holds them,
     // and they are no longer current, so the audio thread cannot pick them up again.
@@ -520,70 +519,70 @@ void KickLabProcessor::timerCallback()
                            retainedSamples.end());
 }
 
-juce::AudioProcessorValueTreeState& KickLabProcessor::getValueTreeState()
+juce::AudioProcessorValueTreeState& FavKicksProcessor::getValueTreeState()
 {
     return parameters;
 }
 
-juce::AudioProcessorEditor* KickLabProcessor::createEditor()
+juce::AudioProcessorEditor* FavKicksProcessor::createEditor()
 {
-    return new KickLabEditor (*this);
+    return new FavKicksEditor (*this);
 }
 
-bool KickLabProcessor::hasEditor() const
+bool FavKicksProcessor::hasEditor() const
 {
     return true;
 }
 
-const juce::String KickLabProcessor::getName() const
+const juce::String FavKicksProcessor::getName() const
 {
     return JucePlugin_Name;
 }
 
-bool KickLabProcessor::acceptsMidi() const
+bool FavKicksProcessor::acceptsMidi() const
 {
     return true;
 }
 
-bool KickLabProcessor::producesMidi() const
+bool FavKicksProcessor::producesMidi() const
 {
     return false;
 }
 
-bool KickLabProcessor::isMidiEffect() const
+bool FavKicksProcessor::isMidiEffect() const
 {
     return false;
 }
 
-double KickLabProcessor::getTailLengthSeconds() const
+double FavKicksProcessor::getTailLengthSeconds() const
 {
     return 4.0;
 }
 
-int KickLabProcessor::getNumPrograms()
+int FavKicksProcessor::getNumPrograms()
 {
     return 1;
 }
 
-int KickLabProcessor::getCurrentProgram()
+int FavKicksProcessor::getCurrentProgram()
 {
     return 0;
 }
 
-void KickLabProcessor::setCurrentProgram (int)
+void FavKicksProcessor::setCurrentProgram (int)
 {
 }
 
-const juce::String KickLabProcessor::getProgramName (int)
+const juce::String FavKicksProcessor::getProgramName (int)
 {
     return {};
 }
 
-void KickLabProcessor::changeProgramName (int, const juce::String&)
+void FavKicksProcessor::changeProgramName (int, const juce::String&)
 {
 }
 
-void KickLabProcessor::getStateInformation (juce::MemoryBlock& destData)
+void FavKicksProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
     state.setProperty (kSamplePathProperty, sampleTabs.getScratchFile (0).getFullPathName(), nullptr);
@@ -594,7 +593,7 @@ void KickLabProcessor::getStateInformation (juce::MemoryBlock& destData)
         copyXmlToBinary (*xml, destData);
 }
 
-void KickLabProcessor::setStateInformation (const void* data, int sizeInBytes)
+void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (parameters.state.getType()))
@@ -622,5 +621,5 @@ void KickLabProcessor::setStateInformation (const void* data, int sizeInBytes)
 // Plugin entry point
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new KickLabProcessor();
+    return new FavKicksProcessor();
 }

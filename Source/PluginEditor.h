@@ -4,7 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "PluginProcessor.h"
-#include "UI/KickLabLookAndFeel.h"
+#include "UI/FavKicksLookAndFeel.h"
 #include "UI/ModelKeyButton.h"
 #include "UI/ArcVisualizer.h"
 
@@ -12,13 +12,13 @@
 #include <memory>
 #include <vector>
 
-class KickLabEditor : public juce::AudioProcessorEditor,
+class FavKicksEditor : public juce::AudioProcessorEditor,
                       public juce::FileDragAndDropTarget,
                       private juce::Timer
 {
 public:
-    explicit KickLabEditor (KickLabProcessor& processor);
-    ~KickLabEditor() override;
+    explicit FavKicksEditor (FavKicksProcessor& processor);
+    ~FavKicksEditor() override;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -71,10 +71,10 @@ private:
     void askAndDeleteTab (int tabIndex);
     bool isSampleTabActive (int tabIndex) const;
 
-    KickLabProcessor& kickProcessor;
+    FavKicksProcessor& kickProcessor;
 
     // Declared first so it outlives every component that uses it.
-    KickLabLookAndFeel lookAndFeel;
+    FavKicksLookAndFeel lookAndFeel;
 
     std::array<std::unique_ptr<ModelKeyButton>, kNumModels> modelKeys;
     std::unique_ptr<juce::ParameterAttachment> modelAttachment;
@@ -124,5 +124,5 @@ private:
 
     std::array<Knob, kNumKnobs> knobs;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickLabEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksEditor)
 };

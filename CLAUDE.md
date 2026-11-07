@@ -1,4 +1,4 @@
-# KickLab
+# FavKicks
 
 Dans ce projet (contrairement à leplayer), Claude peut écrire et modifier le code directement dans les fichiers.
 

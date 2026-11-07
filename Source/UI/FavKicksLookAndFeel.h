@@ -3,13 +3,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 // Set this component property to true on a filled TextButton to keep the regular font size.
-inline constexpr const char* kCompactButtonProperty = "kicklabCompact";
+inline constexpr const char* kCompactButtonProperty = "favkicksCompact";
 
 // Draws knobs, buttons and toggles in the vintage "Silver" style.
-class KickLabLookAndFeel : public juce::LookAndFeel_V4
+class FavKicksLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    KickLabLookAndFeel();
+    FavKicksLookAndFeel();
 
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,

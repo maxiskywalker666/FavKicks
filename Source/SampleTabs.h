@@ -13,7 +13,7 @@
 //
 // Each tab holds two layers, A and B, blended by a fader. The SAMPLE tab is a scratch
 // area kept with the session; "save as tab" turns it into a named tab stored in the
-// user's application data folder, reloaded by every KickLab instance until deleted.
+// user's application data folder, reloaded by every FavKicks instance until deleted.
 // Layers of a saved tab can be replaced at any time (for example to add layer B later).
 class SampleTabs
 {
@@ -22,6 +22,9 @@ public:
 
     static constexpr int kScratch = -1;   // Index of the SAMPLE tab
     static constexpr int kNumLayers = 2;  // A and B
+
+    // User data folder of the plugin (tabs and model slots live in it)
+    static juce::File getAppDataFolder();
 
     explicit SampleTabs (Loader loader);
 

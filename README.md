@@ -1,4 +1,4 @@
-# KickLab
+# FavKicks
 
 Instrument AU / VST3 / Standalone (JUCE 8) qui génère des kicks inspirés des boîtes à rythmes Roland : 808, 909, 606, CR-78 et 707.
 
@@ -8,16 +8,16 @@ Les sons sont des modèles « inspirés », calibrés à l'oreille, pas des simu
 
 JUCE 8.0.12 est inclus dans le dossier `JUCE/` (même organisation que LePlayer).
 
-Avec CLion : ouvrir le dossier `KickLab`, laisser CMake se configurer, puis lancer la cible `KickLab_AU`, `KickLab_VST3` ou `KickLab_Standalone`.
+Avec CLion : ouvrir le dossier `FavKicks`, laisser CMake se configurer, puis lancer la cible `FavKicks_AU`, `FavKicks_VST3` ou `FavKicks_Standalone`.
 
 En ligne de commande :
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target KickLab_All RenderKicks
+cmake --build build --target FavKicks_All RenderKicks
 ```
 
-Le build copie le plugin dans `~/Library/Audio/Plug-Ins/Components` (AU) et `~/Library/Audio/Plug-Ins/VST3`. Dans Logic, ouvre le Gestionnaire de plug-ins si KickLab n'apparaît pas, puis relance la validation.
+Le build copie le plugin dans `~/Library/Audio/Plug-Ins/Components` (AU) et `~/Library/Audio/Plug-Ins/VST3`. Dans Logic, ouvre le Gestionnaire de plug-ins si FavKicks n'apparaît pas, puis relance la validation.
 
 Pour vérifier les sons sans DAW : la cible `RenderKicks` écrit un WAV par modèle dans le dossier passé en argument.
 

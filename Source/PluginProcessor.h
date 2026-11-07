@@ -13,12 +13,12 @@
 #include <memory>
 #include <vector>
 
-class KickLabProcessor : public juce::AudioProcessor,
+class FavKicksProcessor : public juce::AudioProcessor,
                          private juce::Timer
 {
 public:
-    KickLabProcessor();
-    ~KickLabProcessor() override;
+    FavKicksProcessor();
+    ~FavKicksProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -64,7 +64,7 @@ public:
 
     // Sample slots of the synth models (one per model, message thread only).
     // Loaded files are copied to the user's application data folder and reloaded
-    // by every KickLab instance, so a slot stays filled until it is cleared or replaced.
+    // by every FavKicks instance, so a slot stays filled until it is cleared or replaced.
     static bool modelHasSlot (int modelIndex);
     bool loadModelSlot (int modelIndex, const juce::File& file);
     void clearModelSlot (int modelIndex);
@@ -146,5 +146,5 @@ private:
     std::atomic<float>* sampleBlendParam = nullptr;
     std::atomic<float>* keyTrackingParam = nullptr;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickLabProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksProcessor)
 };

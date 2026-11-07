@@ -5,7 +5,7 @@
 
 namespace
 {
-    // Fixed layout of the "Silver" panel (see the KickLab design canvas, proposal A).
+    // Fixed layout of the "Silver" panel (see the FavKicks design canvas, proposal A).
     constexpr int kWidth = 760;
     constexpr int kHeight = 500;
     constexpr int kMargin = 24;
@@ -63,7 +63,7 @@ namespace
     };
 }
 
-KickLabEditor::KickLabEditor (KickLabProcessor& p)
+FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     : AudioProcessorEditor (&p), kickProcessor (p), arcVisualizer (p.getVisualizerFeed())
 {
     addAndMakeVisible (arcVisualizer);
@@ -182,7 +182,7 @@ KickLabEditor::KickLabEditor (KickLabProcessor& p)
     setSize (kWidth, kHeight);
 }
 
-bool KickLabEditor::keyPressed (const juce::KeyPress& key)
+bool FavKicksEditor::keyPressed (const juce::KeyPress& key)
 {
     const bool isH = juce::CharacterFunctions::toLowerCase (static_cast<juce::juce_wchar> (key.getKeyCode())) == 'h'
                   || juce::CharacterFunctions::toLowerCase (key.getTextCharacter()) == 'h';
@@ -197,7 +197,7 @@ bool KickLabEditor::keyPressed (const juce::KeyPress& key)
     return true;
 }
 
-bool KickLabEditor::keyStateChanged (bool isKeyDown)
+bool FavKicksEditor::keyStateChanged (bool isKeyDown)
 {
     if (! isKeyDown && hitKeyHeld && ! juce::KeyPress::isKeyCurrentlyDown ('h') && ! juce::KeyPress::isKeyCurrentlyDown ('H'))
         hitKeyHeld = false;
@@ -205,20 +205,20 @@ bool KickLabEditor::keyStateChanged (bool isKeyDown)
     return false;
 }
 
-void KickLabEditor::parentHierarchyChanged()
+void FavKicksEditor::parentHierarchyChanged()
 {
     // Take keyboard focus when the window opens, so that "H" works right away.
     if (isShowing())
         grabKeyboardFocus();
 }
 
-KickLabEditor::~KickLabEditor()
+FavKicksEditor::~FavKicksEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
 }
 
-void KickLabEditor::updatePlayButton()
+void FavKicksEditor::updatePlayButton()
 {
     const bool running = playButton.getToggleState();
     playButton.setButtonText (running ? "Stop" : "Play");
@@ -228,7 +228,7 @@ void KickLabEditor::updatePlayButton()
     playButton.setColour (juce::TextButton::textColourOnId, running ? Theme::keyText : Theme::headerText);
 }
 
-void KickLabEditor::setUpModelKeys()
+void FavKicksEditor::setUpModelKeys()
 {
     auto* modelParam = kickProcessor.getValueTreeState().getParameter (ParamIds::model);
     jassert (modelParam != nullptr);
@@ -266,7 +266,7 @@ void KickLabEditor::setUpModelKeys()
     modelAttachment->sendInitialUpdate();
 }
 
-void KickLabEditor::showSelectedModel (int modelIndex)
+void FavKicksEditor::showSelectedModel (int modelIndex)
 {
     const bool scratchTab = kickProcessor.getActiveSampleTab() == SampleTabs::kScratch;
     for (int i = 0; i < kNumModels; ++i)
@@ -279,12 +279,12 @@ void KickLabEditor::showSelectedModel (int modelIndex)
     updateWellForModel (modelIndex);
 }
 
-int KickLabEditor::getCurrentModel() const
+int FavKicksEditor::getCurrentModel() const
 {
     return juce::roundToInt (kickProcessor.getValueTreeState().getRawParameterValue (ParamIds::model)->load());
 }
 
-void KickLabEditor::attachBlendSlider (const char* paramId)
+void FavKicksEditor::attachBlendSlider (const char* paramId)
 {
     if (paramId == attachedBlendParam)
         return;
@@ -300,12 +300,12 @@ void KickLabEditor::attachBlendSlider (const char* paramId)
         blendSlider.setDoubleClickReturnValue (true, static_cast<double> (param->convertFrom0to1 (param->getDefaultValue())));
 }
 
-void KickLabEditor::updateWellForModel (int modelIndex)
+void FavKicksEditor::updateWellForModel (int modelIndex)
 {
     // The dark well shows what matters for the selected model.
     const bool isSample = (modelIndex == static_cast<int> (KickModelId::Sample));
     const bool is707 = (modelIndex == static_cast<int> (KickModelId::TR707));
-    const bool hasSlot = KickLabProcessor::modelHasSlot (modelIndex);
+    const bool hasSlot = FavKicksProcessor::modelHasSlot (modelIndex);
     const bool slotLoaded = hasSlot && kickProcessor.isModelSlotLoaded (modelIndex);
     const bool hasLayerA = isSample && kickProcessor.hasSampleLayer (0);
     const bool hasLayerB = isSample && kickProcessor.hasSampleLayer (1);
@@ -343,7 +343,7 @@ void KickLabEditor::updateWellForModel (int modelIndex)
     timerCallback();
 }
 
-void KickLabEditor::layoutWell (int modelIndex)
+void FavKicksEditor::layoutWell (int modelIndex)
 {
     const bool isSample = (modelIndex == static_cast<int> (KickModelId::Sample));
     const int wellInnerY = kWellY + 6;
@@ -385,13 +385,13 @@ void KickLabEditor::layoutWell (int modelIndex)
     kick707InfoLabel.setBounds (kMargin + 12, wellInnerY, blendLeftLabel.getX() - 12 - (kMargin + 12), innerHeight);
 }
 
-bool KickLabEditor::isSampleTabActive (int tabIndex) const
+bool FavKicksEditor::isSampleTabActive (int tabIndex) const
 {
     return getCurrentModel() == static_cast<int> (KickModelId::Sample)
         && kickProcessor.getActiveSampleTab() == tabIndex;
 }
 
-void KickLabEditor::rebuildUserTabKeys()
+void FavKicksEditor::rebuildUserTabKeys()
 {
     // Colours continue the pattern of the model keys.
     const juce::Colour* const palette[] = { &Theme::keyYellow, &Theme::keyCream, &Theme::keyRed, &Theme::keyOrange };
@@ -419,7 +419,7 @@ void KickLabEditor::rebuildUserTabKeys()
     refreshKeyStates();
 }
 
-void KickLabEditor::refreshKeyStates()
+void FavKicksEditor::refreshKeyStates()
 {
     for (size_t i = 0; i < userTabKeys.size(); ++i)
         userTabKeys[i]->setToggleState (isSampleTabActive (static_cast<int> (i)), juce::dontSendNotification);
@@ -430,7 +430,7 @@ void KickLabEditor::refreshKeyStates()
     layoutKeys();
 }
 
-void KickLabEditor::layoutKeys()
+void FavKicksEditor::layoutKeys()
 {
     // Model keys, then saved tabs, then "+ save"; the holder scrolls inside the viewport.
     int x = 0;
@@ -460,7 +460,7 @@ void KickLabEditor::layoutKeys()
     keysHolder.setSize (juce::jmax (x - kKeyGap, viewWidth), kKeyHeight);
 }
 
-void KickLabEditor::showTabMenu (int tabIndex)
+void FavKicksEditor::showTabMenu (int tabIndex)
 {
     juce::PopupMenu menu;
     menu.setLookAndFeel (&lookAndFeel);
@@ -472,10 +472,10 @@ void KickLabEditor::showTabMenu (int tabIndex)
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (key));
 }
 
-void KickLabEditor::askNameAndSaveTab()
+void FavKicksEditor::askNameAndSaveTab()
 {
     tabDialog = std::make_unique<juce::AlertWindow> ("Save as tab",
-                                                     "Name of the new tab. It is kept in every KickLab until you delete it.",
+                                                     "Name of the new tab. It is kept in every FavKicks until you delete it.",
                                                      juce::MessageBoxIconType::NoIcon, this);
     tabDialog->addTextEditor ("name", "Kick " + juce::String (kickProcessor.getNumSavedTabs() + 1), "Name");
     tabDialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -506,7 +506,7 @@ void KickLabEditor::askNameAndSaveTab()
     }), false);
 }
 
-void KickLabEditor::askNameAndRenameTab (int tabIndex)
+void FavKicksEditor::askNameAndRenameTab (int tabIndex)
 {
     tabDialog = std::make_unique<juce::AlertWindow> ("Rename tab", juce::String(), juce::MessageBoxIconType::NoIcon, this);
     tabDialog->addTextEditor ("name", kickProcessor.getSavedTabName (tabIndex), "Name");
@@ -527,7 +527,7 @@ void KickLabEditor::askNameAndRenameTab (int tabIndex)
     }), false);
 }
 
-void KickLabEditor::askAndDeleteTab (int tabIndex)
+void FavKicksEditor::askAndDeleteTab (int tabIndex)
 {
     tabDialog = std::make_unique<juce::AlertWindow> ("Delete tab",
         "Delete \"" + kickProcessor.getSavedTabName (tabIndex) + "\" and its samples? This cannot be undone.",
@@ -548,7 +548,7 @@ void KickLabEditor::askAndDeleteTab (int tabIndex)
     }), false);
 }
 
-void KickLabEditor::setUpKnob (Knob& knob, const char* paramId, const juce::String& title)
+void FavKicksEditor::setUpKnob (Knob& knob, const char* paramId, const juce::String& title)
 {
     knob.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     knob.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kKnobSlotWidth, kKnobTextBoxHeight);
@@ -568,7 +568,7 @@ void KickLabEditor::setUpKnob (Knob& knob, const char* paramId, const juce::Stri
         knob.slider.setDoubleClickReturnValue (true, static_cast<double> (param->convertFrom0to1 (param->getDefaultValue())));
 }
 
-void KickLabEditor::resetToModelDefaults()
+void FavKicksEditor::resetToModelDefaults()
 {
     // All knobs are relative to the model, so their defaults give the original sound.
     auto& state = kickProcessor.getValueTreeState();
@@ -584,7 +584,7 @@ void KickLabEditor::resetToModelDefaults()
     }
 }
 
-void KickLabEditor::openSampleChooser()
+void FavKicksEditor::openSampleChooser()
 {
     fileChooser = std::make_unique<juce::FileChooser> ("Load a kick sample", juce::File(),
                                                        "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg;*.m4a");
@@ -598,12 +598,12 @@ void KickLabEditor::openSampleChooser()
     });
 }
 
-void KickLabEditor::loadFileForCurrentModel (const juce::File& file)
+void FavKicksEditor::loadFileForCurrentModel (const juce::File& file)
 {
     const int model = getCurrentModel();
 
     // Synth models: the file goes into the model's own slot.
-    if (KickLabProcessor::modelHasSlot (model))
+    if (FavKicksProcessor::modelHasSlot (model))
     {
         if (! kickProcessor.loadModelSlot (model, file))
         {
@@ -639,7 +639,7 @@ void KickLabEditor::loadFileForCurrentModel (const juce::File& file)
     loadSampleLayerFromFile (0, file);
 }
 
-void KickLabEditor::loadSampleLayerFromFile (int layer, const juce::File& file)
+void FavKicksEditor::loadSampleLayerFromFile (int layer, const juce::File& file)
 {
     if (! kickProcessor.loadSampleLayer (layer, file))
     {
@@ -665,7 +665,7 @@ void KickLabEditor::loadSampleLayerFromFile (int layer, const juce::File& file)
     showSelectedModel (getCurrentModel());
 }
 
-void KickLabEditor::openLayerChooser (int layer)
+void FavKicksEditor::openLayerChooser (int layer)
 {
     fileChooser = std::make_unique<juce::FileChooser> (layer == 0 ? "Load layer A" : "Load layer B", juce::File(),
                                                        "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg;*.m4a");
@@ -679,20 +679,20 @@ void KickLabEditor::openLayerChooser (int layer)
     });
 }
 
-void KickLabEditor::selectSampleModel()
+void FavKicksEditor::selectSampleModel()
 {
     if (modelAttachment != nullptr)
         modelAttachment->setValueAsCompleteGesture (static_cast<float> (KickModelId::Sample));
 }
 
-void KickLabEditor::timerCallback()
+void FavKicksEditor::timerCallback()
 {
     // Keeps file names in sync, including when a session restores samples.
     const int model = getCurrentModel();
     juce::String text;
     juce::String textB;
 
-    if (KickLabProcessor::modelHasSlot (model))
+    if (FavKicksProcessor::modelHasSlot (model))
     {
         const auto name = kickProcessor.getModelSlotName (model);
         text = name.isEmpty() ? juce::String ("drop a kick here to layer it") : name;
@@ -721,7 +721,7 @@ void KickLabEditor::timerCallback()
         rebuildUserTabKeys();
 }
 
-bool KickLabEditor::isInterestedInFileDrag (const juce::StringArray& files)
+bool FavKicksEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& path : files)
         if (juce::File (path).hasFileExtension (kAudioFileExtensions))
@@ -730,19 +730,19 @@ bool KickLabEditor::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void KickLabEditor::fileDragEnter (const juce::StringArray&, int, int)
+void FavKicksEditor::fileDragEnter (const juce::StringArray&, int, int)
 {
     fileDragHover = true;
     repaint();
 }
 
-void KickLabEditor::fileDragExit (const juce::StringArray&)
+void FavKicksEditor::fileDragExit (const juce::StringArray&)
 {
     fileDragHover = false;
     repaint();
 }
 
-void KickLabEditor::filesDropped (const juce::StringArray& files, int, int)
+void FavKicksEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     fileDragHover = false;
     repaint();
@@ -758,7 +758,7 @@ void KickLabEditor::filesDropped (const juce::StringArray& files, int, int)
     }
 }
 
-void KickLabEditor::paint (juce::Graphics& g)
+void FavKicksEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Theme::panel);
 
@@ -768,7 +768,7 @@ void KickLabEditor::paint (juce::Graphics& g)
 
     g.setColour (Theme::headerText);
     g.setFont (Theme::boldFont (34.0f));
-    const auto titleText = juce::String ("KICKLAB");
+    const auto titleText = juce::String ("FAVKICKS");
     g.drawText (titleText, kMargin, 0, 160, kHeaderHeight, juce::Justification::centredLeft);
 
     const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), titleText));
@@ -806,7 +806,7 @@ void KickLabEditor::paint (juce::Graphics& g)
     }
 }
 
-void KickLabEditor::resized()
+void FavKicksEditor::resized()
 {
     // Header buttons, right aligned
     hitButton.setBounds (kWidth - kMargin - 72, 10, 72, 44);
@@ -815,7 +815,7 @@ void KickLabEditor::resized()
     bpmSlider.setBounds (playButton.getX() - 8 - 64, 14, 64, 36);
 
     // Visualizer fills the space between the subtitle and the "BPM" caption
-    const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "KICKLAB"));
+    const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "FAVKICKS"));
     const int subtitleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::labelFont (16.0f), "RHYTHM KICK GENERATOR"));
     const int visualizerX = kMargin + titleWidth + 14 + subtitleWidth + 16;
     const int visualizerRight = bpmSlider.getX() - 40 - 10;

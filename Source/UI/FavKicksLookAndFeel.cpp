@@ -1,4 +1,4 @@
-#include "KickLabLookAndFeel.h"
+#include "FavKicksLookAndFeel.h"
 
 #include "Theme.h"
 
@@ -7,7 +7,7 @@ namespace
     constexpr int kNumTicks = 11;
 }
 
-KickLabLookAndFeel::KickLabLookAndFeel()
+FavKicksLookAndFeel::FavKicksLookAndFeel()
 {
     setColour (juce::Slider::textBoxTextColourId, Theme::value);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
@@ -28,7 +28,7 @@ KickLabLookAndFeel::KickLabLookAndFeel()
     setColour (juce::AlertWindow::outlineColourId, Theme::headerSubText);
 }
 
-void KickLabLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
+void FavKicksLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                                            juce::Slider&)
 {
@@ -67,7 +67,7 @@ void KickLabLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     g.fillPath (pointer, juce::AffineTransform::rotation (angle).translated (centre));
 }
 
-juce::Label* KickLabLookAndFeel::createSliderTextBox (juce::Slider& slider)
+juce::Label* FavKicksLookAndFeel::createSliderTextBox (juce::Slider& slider)
 {
     auto* label = LookAndFeel_V4::createSliderTextBox (slider);
     const bool isDisplay = slider.getSliderStyle() == juce::Slider::LinearBarVertical;
@@ -78,7 +78,7 @@ juce::Label* KickLabLookAndFeel::createSliderTextBox (juce::Slider& slider)
     return label;
 }
 
-void KickLabLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
+void FavKicksLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height,
                                            float sliderPos, float minSliderPos, float maxSliderPos,
                                            juce::Slider::SliderStyle style, juce::Slider& slider)
 {
@@ -102,7 +102,7 @@ void KickLabLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
     g.drawRoundedRectangle (bounds, 4.0f, 1.0f);
 }
 
-void KickLabLookAndFeel::drawFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider)
+void FavKicksLookAndFeel::drawFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider)
 {
     // Groove with a centre mark
     const float centreY = bounds.getCentreY();
@@ -124,7 +124,7 @@ void KickLabLookAndFeel::drawFader (juce::Graphics& g, juce::Rectangle<float> bo
     g.fillRect (juce::Rectangle<float> (2.0f, capHeight - 6.0f).withCentre (cap.getCentre()));
 }
 
-void KickLabLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button,
+void FavKicksLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button,
                                                const juce::Colour& backgroundColour,
                                                bool isMouseOverButton, bool isButtonDown)
 {
@@ -155,7 +155,7 @@ void KickLabLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& 
     g.fillRoundedRectangle (bounds, cornerSize);
 }
 
-void KickLabLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool, bool)
+void FavKicksLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool, bool)
 {
     // Filled buttons (HIT) use a larger bold font, except compact ones such as tab chips.
     const bool filled = ! button.findColour (juce::TextButton::buttonColourId).isTransparent();
@@ -167,7 +167,7 @@ void KickLabLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& bu
     g.drawText (button.getButtonText().toUpperCase(), button.getLocalBounds(), juce::Justification::centred);
 }
 
-void KickLabLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool isMouseOverButton, bool)
+void FavKicksLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool isMouseOverButton, bool)
 {
     const auto bounds = button.getLocalBounds().toFloat();
 
@@ -215,17 +215,17 @@ void KickLabLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton
                 bounds.withTrimmedLeft (boxSize + 8.0f), juce::Justification::centredLeft);
 }
 
-juce::Font KickLabLookAndFeel::getComboBoxFont (juce::ComboBox&)
+juce::Font FavKicksLookAndFeel::getComboBoxFont (juce::ComboBox&)
 {
     return Theme::labelFont (16.0f);
 }
 
-juce::Font KickLabLookAndFeel::getPopupMenuFont()
+juce::Font FavKicksLookAndFeel::getPopupMenuFont()
 {
     return Theme::labelFont (17.0f);
 }
 
-void KickLabLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
+void FavKicksLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
 {
     const auto bounds = juce::Rectangle<int> (width, height).toFloat();
     g.fillAll (Theme::header);
@@ -235,7 +235,7 @@ void KickLabLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, 
     g.drawRect (bounds, 1.0f);
 }
 
-void KickLabLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area,
+void FavKicksLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area,
                                             bool isSeparator, bool isActive, bool isHighlighted, bool isTicked,
                                             bool hasSubMenu, const juce::String& text, const juce::String& shortcutKeyText,
                                             const juce::Drawable* icon, const juce::Colour* textColour)
@@ -278,7 +278,7 @@ void KickLabLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Recta
     }
 }
 
-void KickLabLookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area,
+void FavKicksLookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area,
                                                      const juce::String& sectionName)
 {
     g.setColour (Theme::headerSubText);
@@ -286,7 +286,7 @@ void KickLabLookAndFeel::drawPopupMenuSectionHeader (juce::Graphics& g, const ju
     g.drawText (sectionName, area.reduced (14, 0).withTrimmedTop (4), juce::Justification::centredLeft);
 }
 
-void KickLabLookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& alert,
+void FavKicksLookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& alert,
                                        const juce::Rectangle<int>& textArea, juce::TextLayout& textLayout)
 {
     const auto bounds = alert.getLocalBounds().toFloat();
@@ -302,27 +302,27 @@ void KickLabLookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& ale
     textLayout.draw (g, textArea.toFloat().translated (0.0f, 6.0f));
 }
 
-juce::Font KickLabLookAndFeel::getAlertWindowTitleFont()
+juce::Font FavKicksLookAndFeel::getAlertWindowTitleFont()
 {
     return Theme::boldFont (26.0f);
 }
 
-juce::Font KickLabLookAndFeel::getAlertWindowMessageFont()
+juce::Font FavKicksLookAndFeel::getAlertWindowMessageFont()
 {
     return Theme::monoFont (14.0f);
 }
 
-juce::Font KickLabLookAndFeel::getAlertWindowFont()
+juce::Font FavKicksLookAndFeel::getAlertWindowFont()
 {
     return Theme::monoFont (15.0f);
 }
 
-int KickLabLookAndFeel::getAlertWindowButtonHeight()
+int FavKicksLookAndFeel::getAlertWindowButtonHeight()
 {
     return 34;
 }
 
-void KickLabLookAndFeel::styleDialog (juce::AlertWindow& alert, const juce::String& primaryButtonText)
+void FavKicksLookAndFeel::styleDialog (juce::AlertWindow& alert, const juce::String& primaryButtonText)
 {
     alert.setLookAndFeel (this);
 

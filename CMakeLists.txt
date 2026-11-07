@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KickLab VERSION 0.1.0 LANGUAGES C CXX)
+project(FavKicks VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -8,24 +8,24 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # JUCE lives in the project folder (will become a git submodule, like in LePlayer)
 add_subdirectory(JUCE)
 
-set(PLUGIN_PRODUCT_NAME "KickLab")
+set(PLUGIN_PRODUCT_NAME "FavKicks")
 
 # AU only exists on macOS
 if (APPLE)
-    set(KICKLAB_FORMATS AU VST3 Standalone)
+    set(FAVKICKS_FORMATS AU VST3 Standalone)
 else()
-    set(KICKLAB_FORMATS VST3 Standalone)
+    set(FAVKICKS_FORMATS VST3 Standalone)
 endif()
 
-juce_add_plugin(KickLab
+juce_add_plugin(FavKicks
         PRODUCT_NAME "${PLUGIN_PRODUCT_NAME}"
         VERSION "${PROJECT_VERSION}"
         COMPANY_NAME "Maxime"
         COMPANY_COPYRIGHT "Copyright © 2026 Software de Boiron"
-        BUNDLE_ID "com.maxime.kicklab"
+        BUNDLE_ID "com.maxime.favkicks"
         PLUGIN_MANUFACTURER_CODE Mxbr
         PLUGIN_CODE Kklb
-        FORMATS ${KICKLAB_FORMATS}
+        FORMATS ${FAVKICKS_FORMATS}
         IS_SYNTH TRUE
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT FALSE
@@ -36,7 +36,7 @@ juce_add_plugin(KickLab
         COPY_PLUGIN_AFTER_BUILD TRUE
 )
 
-target_sources(KickLab PRIVATE
+target_sources(FavKicks PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/Parameters.cpp
@@ -49,14 +49,14 @@ target_sources(KickLab PRIVATE
     Source/Dsp/SampleAlign.cpp
     Source/Dsp/BandAnalyzer.cpp
     Source/UI/Theme.cpp
-    Source/UI/KickLabLookAndFeel.cpp
+    Source/UI/FavKicksLookAndFeel.cpp
     Source/UI/ModelKeyButton.cpp
     Source/UI/ArcVisualizer.cpp
 )
 
 # Embedded resources: fonts (SIL Open Font License, see Resources/Fonts/OFL-*.txt)
 # and the 707 kick sample
-juce_add_binary_data(KickLabBinaryData
+juce_add_binary_data(FavKicksBinaryData
         SOURCES
         Resources/Fonts/BarlowCondensed-SemiBold.ttf
         Resources/Fonts/BarlowCondensed-Bold.ttf
@@ -64,19 +64,19 @@ juce_add_binary_data(KickLabBinaryData
         Resources/Samples/TR707-Kick.wav
         Resources/Samples/TR707-Kick2.wav)
 
-target_include_directories(KickLab PRIVATE
+target_include_directories(FavKicks PRIVATE
     Source
 )
 
-target_compile_definitions(KickLab PUBLIC
+target_compile_definitions(FavKicks PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
 )
 
-target_link_libraries(KickLab
+target_link_libraries(FavKicks
     PRIVATE
-        KickLabBinaryData
+        FavKicksBinaryData
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
