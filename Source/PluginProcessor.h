@@ -54,8 +54,20 @@ public:
 
     // Step sequencer, started by PLAY. In a host it follows the transport (it plays while
     // the host plays); in the standalone app it runs at the BPM.
-    void setPlayerRunning (bool shouldRun);
+    void setPlayerRunning (bool shouldRun);   // Play / pause: pausing keeps the position
     bool isPlayerRunning() const;
+
+    // CUE, like a CD player: while playing, stops and goes back to the cue point; while
+    // paused, sets the cue point on the current step and plays as long as it is held.
+    void cueDown();
+    void cueUp();
+
+    // Pitch bend, to line the sequencer up with another player by ear: while held, the
+    // tempo moves up or down (gradually, up to the bend range); released, it snaps back.
+    // A MIDI pitch wheel does the same. Only the free-running sequencer (standalone) bends.
+    void startPitchBend (int direction);   // -1 slower, +1 faster
+    void stopPitchBend();
+    double getCurrentPitchBend() const;    // -0.05 .. 0.05
     bool isStepOn (int step) const;
     void setStepOn (int step, bool shouldBeOn);
     int getCurrentStep() const;   // -1 when not playing
@@ -186,6 +198,17 @@ private:
     std::atomic<bool> bpmFollowsHost { true };
     std::atomic<float> hostBpm { 0.0f };
     bool sequencerWasRunning = false;
+    std::atomic<double> freePositionNow { 0.0 };   // Free-running position, for cueDown
+    std::atomic<double> cuePosition { 0.0 };
+    std::atomic<double> pendingSeek { -1.0 };      // Applied by the audio thread (-1: none)
+    std::atomic<bool> cuePreviewing { false };
+
+    // Pitch bend (see startPitchBend)
+    std::atomic<double> bendTarget { 0.0 };
+    std::atomic<bool> bendSnap { false };
+    std::atomic<double> bendPublished { 0.0 };
+    double bendAmount = 0.0;   // Audio thread
+    void updatePitchBend (int numSamples);
     bool hostIsPlaying = false;     // Read at the start of each block
     double hostPpq = 0.0;
     StepSequencer sequencer;

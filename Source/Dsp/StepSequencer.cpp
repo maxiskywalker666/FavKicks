@@ -21,6 +21,16 @@ void StepSequencer::restart()
     freePosition = 0.0;
 }
 
+double StepSequencer::getFreePosition() const
+{
+    return freePosition;
+}
+
+void StepSequencer::setFreePosition (double positionInSteps)
+{
+    freePosition = positionInSteps;
+}
+
 int StepSequencer::stop (Event* events, int maxEvents)
 {
     currentStep = -1;

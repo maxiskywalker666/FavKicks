@@ -12,7 +12,7 @@ namespace
 {
     // Fixed layout of the "Silver" panel (see the FavKicks design canvas, proposal A).
     constexpr int kWidth = 760;
-    constexpr int kHeight = 696;
+    constexpr int kHeight = 706;
     constexpr int kMargin = 24;
     constexpr int kHeaderHeight = 64;
     constexpr int kStripeHeight = 6;
@@ -22,15 +22,16 @@ namespace
     constexpr int kKeyGap = 10;
     constexpr int kKeyHeight = ModelKeyButton::kLedGlow + ModelKeyButton::kLedSize + ModelKeyButton::kLedGap + 44;
 
-    constexpr int kKeysScrollBarHeight = 7;
+    constexpr int kKeysScrollBarHeight = 10;
+    constexpr int kKeysScrollBarGap = 6;   // Between the keys and their scroll bar
     constexpr int kBpmDisplayWidth = 72;   // Fits "128.00"
     constexpr int kMaxUserKeyWidth = 160;
 
-    constexpr int kWellY = 156;
+    constexpr int kWellY = 166;
     constexpr int kWellHeight = 40;
 
     // Knob groups: three rows of panels under the sample well
-    constexpr int kGroupsY = 204;
+    constexpr int kGroupsY = 214;
     constexpr int kGroupRowHeight = 124;
     constexpr int kGroupRowGap = 8;
     constexpr int kGroupGap = 10;
@@ -40,7 +41,7 @@ namespace
     constexpr int kKnobTextBoxHeight = 18;
     constexpr int kKnobTextBoxWidth = 84;
     // Step sequencer panel at the bottom
-    constexpr int kSequencerY = 600;
+    constexpr int kSequencerY = 610;
     constexpr int kSequencerHeight = 80;        // With one row of steps
     constexpr int kStepRowHeight = 48;
     constexpr int kStepRowGap = 6;
@@ -222,19 +223,51 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     };
     addAndMakeVisible (hitButton);
 
-    resetButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-    resetButton.setColour (juce::TextButton::textColourOffId, Theme::headerText);
+    // Reset sits in the MACHINE title strip: compact, dark on the panel
+    resetButton.getProperties().set (kCompactButtonProperty, true);
+    resetButton.setTooltip ("Reset the knobs to the model's original settings");
     resetButton.onClick = [this] { resetToModelDefaults(); };
     addAndMakeVisible (resetButton);
 
-    playButton.setClickingTogglesState (true);
-    playButton.setToggleState (kickProcessor.isPlayerRunning(), juce::dontSendNotification);
-    playButton.onClick = [this]
+    // Play / pause (Space or P) and CUE (C), like a CD player
+    playButton.setTooltip ("Play / pause (Space or P)");
+    playButton.onClick = [this] { togglePlayPause(); };
+    addAndMakeVisible (playButton);
+
+    cueButton.setTooltip ("Cue (C): while playing, back to the cue point; while paused, plays from the current step as long as it is held");
+    cueButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    cueButton.setColour (juce::TextButton::textColourOffId, Theme::headerText);
+    cueButton.onStateChange = [this]
     {
-        kickProcessor.setPlayerRunning (playButton.getToggleState());
+        const bool down = cueButton.isDown();
+        if (down && ! cueButtonHeld)
+            kickProcessor.cueDown();
+        else if (! down && cueButtonHeld)
+            kickProcessor.cueUp();
+        cueButtonHeld = down;
         updatePlayButton();
     };
-    addAndMakeVisible (playButton);
+    addAndMakeVisible (cueButton);
+
+    // Pitch bend: held to slow down or speed up the sequencer (arrow keys too)
+    for (auto* bendButton : { &bendDownButton, &bendUpButton })
+    {
+        bendButton->getProperties().set (kCompactButtonProperty, true);
+        bendButton->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        bendButton->setColour (juce::TextButton::textColourOffId, Theme::headerText);
+        bendButton->onStateChange = [this, bendButton]
+        {
+            const int direction = bendButton == &bendUpButton ? 1 : -1;
+            if (bendButton->isDown())
+                bendButtonDirection = direction;
+            else if (bendButtonDirection == direction)
+                bendButtonDirection = 0;
+            setPitchBendFromControls();
+        };
+        addAndMakeVisible (*bendButton);
+    }
+    bendDownButton.setTooltip ("Pitch bend down: slows the sequencer while held (Left arrow)");
+    bendUpButton.setTooltip ("Pitch bend up: speeds the sequencer up while held (Right arrow)");
 
     recordButton.setToggleState (kickProcessor.isRecordArmed(), juce::dontSendNotification);
     recordButton.onClick = [this] { kickProcessor.setRecordArmed (recordButton.getToggleState()); };
@@ -253,7 +286,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     // Drag up/down or double-click to type the tempo.
     // Drag over the whole number or over the decimals (Shift: slower), double-click to type.
-    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kBpmDisplayWidth, 36);
+    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kBpmDisplayWidth, 32);
     bpmSlider.setTooltip ("Tempo: drag over the whole number or the decimals (Shift: slower), double-click to type");
     addAndMakeVisible (bpmSlider);
     bpmAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, ParamIds::bpm, bpmSlider);
@@ -392,17 +425,55 @@ bool FavKicksEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
-    const bool isH = juce::CharacterFunctions::toLowerCase (static_cast<juce::juce_wchar> (key.getKeyCode())) == 'h'
-                  || juce::CharacterFunctions::toLowerCase (key.getTextCharacter()) == 'h';
-    if (key.getModifiers().isAnyModifierKeyDown() || ! isH)
+    // Letters are left alone while a text field is being typed in, and with Cmd/Ctrl/Alt.
+    if (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
+    if (key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown() || key.getModifiers().isAltDown())
         return false;
 
-    if (! hitKeyHeld)
+    const auto code = key.getKeyCode();
+    const auto letter = juce::CharacterFunctions::toLowerCase (key.getTextCharacter() != 0 ? key.getTextCharacter()
+                                                                                        : static_cast<juce::juce_wchar> (code));
+
+    // Space or P: play / pause
+    if (code == juce::KeyPress::spaceKey || letter == 'p')
     {
-        hitKeyHeld = true;
-        kickProcessor.requestAuditionHit();
+        togglePlayPause();
+        return true;
     }
-    return true;
+
+    // C: cue (held: preview from the cue point)
+    if (letter == 'c')
+    {
+        if (! cueKeyHeld)
+        {
+            cueKeyHeld = true;
+            kickProcessor.cueDown();
+            updatePlayButton();
+        }
+        return true;
+    }
+
+    // Left / right arrows: pitch bend while held
+    if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
+    {
+        bendKeyDirection = code == juce::KeyPress::rightKey ? 1 : -1;
+        setPitchBendFromControls();
+        return true;
+    }
+
+    // H: hit
+    if (letter == 'h')
+    {
+        if (! hitKeyHeld)
+        {
+            hitKeyHeld = true;
+            kickProcessor.requestAuditionHit();
+        }
+        return true;
+    }
+
+    return false;
 }
 
 bool FavKicksEditor::keyStateChanged (bool isKeyDown)
@@ -411,6 +482,24 @@ bool FavKicksEditor::keyStateChanged (bool isKeyDown)
     {
         hitKeyHeld = false;
         kickProcessor.requestAuditionRelease();
+    }
+
+    if (! isKeyDown && cueKeyHeld && ! juce::KeyPress::isKeyCurrentlyDown ('c') && ! juce::KeyPress::isKeyCurrentlyDown ('C'))
+    {
+        cueKeyHeld = false;
+        kickProcessor.cueUp();
+        updatePlayButton();
+    }
+
+    if (! isKeyDown && bendKeyDirection != 0)
+    {
+        const int held = juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::rightKey) ? 1
+                       : juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::leftKey) ? -1 : 0;
+        if (held != bendKeyDirection)
+        {
+            bendKeyDirection = held;
+            setPitchBendFromControls();
+        }
     }
 
     return false;
@@ -458,10 +547,28 @@ void FavKicksEditor::updateTempoDisplay()
     repaint (bpmSyncButton.getBounds().expanded (4));
 }
 
+void FavKicksEditor::togglePlayPause()
+{
+    kickProcessor.setPlayerRunning (! kickProcessor.isPlayerRunning());
+    updatePlayButton();
+}
+
+void FavKicksEditor::setPitchBendFromControls()
+{
+    // The button wins over the arrow keys if both are used
+    const int direction = bendButtonDirection != 0 ? bendButtonDirection : bendKeyDirection;
+    if (direction != 0)
+        kickProcessor.startPitchBend (direction);
+    else
+        kickProcessor.stopPitchBend();
+}
+
 void FavKicksEditor::updatePlayButton()
 {
-    const bool running = playButton.getToggleState();
-    playButton.setButtonText (running ? "Stop" : "Play");
+    const bool running = kickProcessor.isPlayerRunning();
+    if (playButton.getToggleState() != running)
+        playButton.setToggleState (running, juce::dontSendNotification);
+    playButton.setButtonText (running ? "Pause" : "Play");
     playButton.setColour (juce::TextButton::buttonColourId, running ? Theme::keyYellow : juce::Colours::transparentBlack);
     playButton.setColour (juce::TextButton::buttonOnColourId, running ? Theme::keyYellow : juce::Colours::transparentBlack);
     playButton.setColour (juce::TextButton::textColourOffId, running ? Theme::keyText : Theme::headerText);
@@ -499,13 +606,16 @@ void FavKicksEditor::setUpModelKeys()
                 modelAttachment->setValueAsCompleteGesture (static_cast<float> (i));
             }
         };
+
+        // SAMPLE: right-click to save it as a new tab
+        if (i == static_cast<int> (KickModelId::Sample))
+            key->onPopupMenu = [this] { showTabMenu (SampleTabs::kScratch); };
         keysHolder.addAndMakeVisible (*key);
     }
 
     keysViewport.setViewedComponent (&keysHolder, false);
     keysViewport.setScrollBarsShown (false, true);
     keysViewport.setScrollBarThickness (kKeysScrollBarHeight);
-    keysViewport.getHorizontalScrollBar().setColour (juce::ScrollBar::thumbColourId, Theme::section.withAlpha (0.6f));
     addAndMakeVisible (keysViewport);
 
     // Keeps the LEDs in sync with the parameter, including host automation.
@@ -764,19 +874,37 @@ void FavKicksEditor::layoutKeys()
     }
 
     const int viewWidth = kWidth - 2 * kMargin;
-    keysViewport.setBounds (kMargin, kKeysY, viewWidth, kKeyHeight + kKeysScrollBarHeight);
+    keysViewport.setBounds (kMargin, kKeysY, viewWidth, kKeyHeight + kKeysScrollBarGap + kKeysScrollBarHeight);
     keysHolder.setSize (juce::jmax (x - kKeyGap, viewWidth), kKeyHeight);
 }
 
 void FavKicksEditor::showTabMenu (int tabIndex)
 {
-    juce::PopupMenu menu;
-    menu.setLookAndFeel (&lookAndFeel.get());
-    menu.addSectionHeader (kickProcessor.getSavedTabName (tabIndex));
-    menu.addItem ("Rename...", [this, tabIndex] { askNameAndRenameTab (tabIndex); });
-    menu.addItem ("Delete tab...", [this, tabIndex] { askAndDeleteTab (tabIndex); });
+    const bool isScratch = tabIndex == SampleTabs::kScratch;
+    const bool canSave = kickProcessor.hasTabLayer (tabIndex, 0) && ! knobsEditLocks;
 
-    auto* key = userTabKeys[static_cast<size_t> (tabIndex)].get();
+    juce::PopupMenu menu;
+    menu.addSectionHeader (isScratch ? juce::String ("SAMPLE") : kickProcessor.getSavedTabName (tabIndex));
+    menu.addItem (isScratch ? "Save as new tab..." : "Save a copy as new tab...", canSave, false, [this, tabIndex]
+    {
+        // The copy is made from the active tab: open this one first.
+        if (kickProcessor.getActiveSampleTab() != tabIndex || getCurrentModel() != static_cast<int> (KickModelId::Sample))
+        {
+            kickProcessor.selectSampleTab (tabIndex);
+            showSelectedModel (getCurrentModel());
+        }
+        askNameAndSaveTab();
+    });
+
+    if (! isScratch)
+    {
+        menu.addSeparator();
+        menu.addItem ("Rename...", [this, tabIndex] { askNameAndRenameTab (tabIndex); });
+        menu.addItem ("Delete tab...", [this, tabIndex] { askAndDeleteTab (tabIndex); });
+    }
+
+    juce::Component* key = isScratch ? static_cast<juce::Component*> (modelKeys[static_cast<size_t> (KickModelId::Sample)].get())
+                                     : static_cast<juce::Component*> (userTabKeys[static_cast<size_t> (tabIndex)].get());
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (key));
 }
 
@@ -1007,6 +1135,12 @@ void FavKicksEditor::selectSampleModel()
 void FavKicksEditor::timerCallback()
 {
     updateTempoDisplay();
+    updatePlayButton();
+
+    // Bend keys light up while the bend is on
+    const double bend = kickProcessor.getCurrentPitchBend();
+    bendDownButton.setColour (juce::TextButton::buttonColourId, bend < -1.0e-4 ? Theme::displayText : juce::Colours::transparentBlack);
+    bendUpButton.setColour (juce::TextButton::buttonColourId, bend > 1.0e-4 ? Theme::displayText : juce::Colours::transparentBlack);
 
     // P-LOCK: the last played note becomes the note being edited.
     const int noteOnCount = kickProcessor.getNoteOnCount();
@@ -1131,7 +1265,7 @@ void FavKicksEditor::paint (juce::Graphics& g)
     g.setColour (Theme::headerSubText);
     g.setFont (Theme::labelFont (14.0f));
     if (! bpmSyncButton.isVisible())
-        g.drawText ("BPM", bpmSlider.getX() - 40, 14, 34, 36, juce::Justification::centredRight);
+        g.drawText ("BPM", bpmSlider.getX() - 40, bpmSlider.getY(), 34, bpmSlider.getHeight(), juce::Justification::centredRight);
 
     // Red stripe
     g.setColour (Theme::accent);
@@ -1166,13 +1300,17 @@ void FavKicksEditor::paint (juce::Graphics& g)
 void FavKicksEditor::resized()
 {
     // Header buttons, right aligned
-    // Compact transport, so the visualizer keeps its width
-    hitButton.setBounds (kWidth - kMargin - 60, 10, 60, 44);
-    resetButton.setBounds (hitButton.getX() - 8 - 64, 14, 64, 36);
-    playButton.setBounds (resetButton.getX() - 8 - 64, 14, 64, 36);
-    recordButton.setBounds (playButton.getX() - 6 - 34, 15, 34, 34);
-    bpmSlider.setBounds (recordButton.getX() - 8 - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
-    bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, 20, 46, 24);
+    // Transport: record, cue, play / pause, and a small HIT
+    hitButton.setBounds (kWidth - kMargin - 44, 14, 44, 36);
+    playButton.setBounds (hitButton.getX() - 10 - 66, 14, 66, 36);
+    cueButton.setBounds (playButton.getX() - 6 - 54, 14, 54, 36);
+    recordButton.setBounds (cueButton.getX() - 8 - 34, 15, 34, 34);
+
+    // Tempo display, with the pitch bend keys under it
+    bpmSlider.setBounds (recordButton.getX() - 10 - kBpmDisplayWidth, 8, kBpmDisplayWidth, 32);
+    bendDownButton.setBounds (bpmSlider.getX(), 43, kBpmDisplayWidth / 2 - 2, 15);
+    bendUpButton.setBounds (bpmSlider.getRight() - (kBpmDisplayWidth / 2 - 2), 43, kBpmDisplayWidth / 2 - 2, 15);
+    bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, bpmSlider.getY() + 4, 46, 24);
 
     // Visualizer fills the space between the subtitle and the "BPM" caption
     const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "FAVKICKS"));
@@ -1706,7 +1844,10 @@ void FavKicksEditor::layoutKnobGroups()
 
         // MACHINE: selected P-LOCK note at the right of the title strip
         if (group.numSlots > 0 && group.slots[0] == 0)
-            lockNoteButton.setBounds (groupBounds[g].getRight() - 10 - 150, groupBounds[g].getY() + 4, 150, kGroupTitleHeight - 4);
+        {
+            resetButton.setBounds (groupBounds[g].getRight() - 10 - 52, groupBounds[g].getY() + 4, 52, kGroupTitleHeight - 4);
+            lockNoteButton.setBounds (resetButton.getX() - 8 - 150, groupBounds[g].getY() + 4, 150, kGroupTitleHeight - 4);
+        }
 
         // LOOP: sync button at the right of the title strip
         if (group.previewFirstKnob < 0 && group.numSlots > 0 && group.slots[0] == kLoopKnob)

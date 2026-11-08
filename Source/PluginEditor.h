@@ -138,6 +138,15 @@ private:
 
     // Step sequencer transport
     juce::TextButton playButton { "Play" };
+    juce::TextButton cueButton { "Cue" };
+    juce::TextButton bendDownButton { "-" };   // Pitch bend, under the tempo display
+    juce::TextButton bendUpButton { "+" };
+    bool cueButtonHeld = false;
+    bool cueKeyHeld = false;
+    int bendButtonDirection = 0;
+    int bendKeyDirection = 0;
+    void togglePlayPause();
+    void setPitchBendFromControls();
     RecordButton recordButton;   // Arms automation recording
     TempoSlider bpmSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttachment;

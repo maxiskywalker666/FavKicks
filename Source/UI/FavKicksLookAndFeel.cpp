@@ -28,6 +28,32 @@ FavKicksLookAndFeel::FavKicksLookAndFeel()
     setColour (juce::AlertWindow::outlineColourId, Theme::headerSubText);
 }
 
+void FavKicksLookAndFeel::drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int width, int height,
+                                         bool isScrollbarVertical, int thumbStartPosition, int thumbSize,
+                                         bool isMouseOver, bool isMouseDown)
+{
+    const auto area = juce::Rectangle<int> (x, y, width, height).toFloat();
+    const float thickness = (isScrollbarVertical ? area.getWidth() : area.getHeight());
+
+    // Groove: a thin recessed line, like the panel rules
+    const auto groove = isScrollbarVertical ? area.withSizeKeepingCentre (4.0f, area.getHeight())
+                                            : area.withSizeKeepingCentre (area.getWidth(), 4.0f);
+    g.setColour (Theme::rule);
+    g.fillRoundedRectangle (groove, 2.0f);
+
+    if (thumbSize <= 0)
+        return;
+
+    // Thumb: a rounded pill, darker while hovered or dragged
+    const float barThickness = juce::jmin (thickness, isMouseOver || isMouseDown ? 8.0f : 6.0f);
+    const auto thumb = isScrollbarVertical
+        ? juce::Rectangle<float> (area.getCentreX() - barThickness * 0.5f, static_cast<float> (thumbStartPosition), barThickness, static_cast<float> (thumbSize))
+        : juce::Rectangle<float> (static_cast<float> (thumbStartPosition), area.getCentreY() - barThickness * 0.5f, static_cast<float> (thumbSize), barThickness);
+
+    g.setColour (isMouseDown ? Theme::knobCap : (isMouseOver ? Theme::section : Theme::section.withAlpha (0.7f)));
+    g.fillRoundedRectangle (thumb.reduced (1.0f, 0.0f), barThickness * 0.5f);
+}
+
 void FavKicksLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                                            juce::Slider& slider)

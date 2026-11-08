@@ -30,6 +30,10 @@ public:
     // Next free-running block starts on step 1.
     void restart();
 
+    // Free-running position, in steps from the start (pause keeps it, cue moves it)
+    double getFreePosition() const;
+    void setFreePosition (double positionInSteps);
+
     // Ends the sounding note, if any. Returns the number of events written (0 or 1).
     int stop (Event* events, int maxEvents);
 

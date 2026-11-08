@@ -146,6 +146,8 @@ void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<co
 namespace
 {
     constexpr int kTimbreChunk = 32;          // Samples between live timbre updates while the sequencer plays
+    constexpr double kPitchBendRange = 0.05;        // ±5 % of the tempo, like LePlayer
+    constexpr double kPitchBendRampSeconds = 1.2;   // Time to reach the full bend
     constexpr double kHoldGapSeconds = 0.05;  // A knob still for longer than this is recorded as held
 
     // TimbreLock bit of a lockable control, 0 for controls set at trigger time only
@@ -332,6 +334,13 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             engine.noteOff (message.getNoteNumber());
         else if (message.isAllNotesOff() || message.isAllSoundOff())
             engine.allNotesOff();
+        else if (message.isPitchWheel())
+        {
+            // Pitch wheel: bends the sequencer tempo, centred = no bend
+            const double wheel = (message.getPitchWheelValue() - 8192) / 8192.0;
+            bendTarget.store (juce::jlimit (-1.0, 1.0, wheel) * kPitchBendRange);
+            bendSnap.store (true);
+        }
     }
     playSequencerEventsUpTo (numSamples);
 
@@ -381,6 +390,67 @@ void FavKicksProcessor::setPlayerRunning (bool shouldRun)
 bool FavKicksProcessor::isPlayerRunning() const
 {
     return playerRunning.load();
+}
+
+void FavKicksProcessor::cueDown()
+{
+    if (playerRunning.load())
+    {
+        // Playing: stop and go back to the cue point
+        playerRunning.store (false);
+        pendingSeek.store (cuePosition.load());
+        cuePreviewing.store (false);
+        return;
+    }
+
+    // Paused: the cue point goes on the current step, which plays while CUE is held
+    const double position = std::floor (freePositionNow.load() + 1.0e-6);
+    cuePosition.store (position);
+    pendingSeek.store (position);
+    playerRunning.store (true);
+    cuePreviewing.store (true);
+}
+
+void FavKicksProcessor::cueUp()
+{
+    if (! cuePreviewing.exchange (false))
+        return;
+
+    playerRunning.store (false);
+    pendingSeek.store (cuePosition.load());
+}
+
+void FavKicksProcessor::startPitchBend (int direction)
+{
+    bendTarget.store (direction > 0 ? kPitchBendRange : (direction < 0 ? -kPitchBendRange : 0.0));
+}
+
+void FavKicksProcessor::stopPitchBend()
+{
+    bendTarget.store (0.0);
+    bendSnap.store (true);   // Released: straight back to the tempo
+}
+
+double FavKicksProcessor::getCurrentPitchBend() const
+{
+    return bendPublished.load();
+}
+
+void FavKicksProcessor::updatePitchBend (int numSamples)
+{
+    const double target = bendTarget.load();
+    if (bendSnap.exchange (false))
+    {
+        bendAmount = target;
+    }
+    else if (! juce::approximatelyEqual (bendAmount, target))
+    {
+        // Gradual, like a CDJ: the full range takes kPitchBendRampSeconds
+        const double step = kPitchBendRange / kPitchBendRampSeconds * static_cast<double> (numSamples) / currentSampleRate;
+        bendAmount = bendAmount < target ? juce::jmin (target, bendAmount + step) : juce::jmax (target, bendAmount - step);
+    }
+
+    bendPublished.store (bendAmount);
 }
 
 void FavKicksProcessor::readHostTempo()
@@ -443,6 +513,13 @@ int FavKicksProcessor::renderSequencer (int numSamples)
     const bool standalone = wrapperType == wrapperType_Standalone;
     const bool running = playerRunning.load() && (standalone || hostIsPlaying);
 
+    // A cue jump requested by the editor
+    const double seek = pendingSeek.exchange (-1.0);
+    if (seek >= 0.0)
+        sequencer.setFreePosition (seek);
+
+    updatePitchBend (numSamples);
+
     sequencerRunningNow = running;
     automationLoopSteps = juce::jlimit (1, Automation::kMaxSteps, juce::roundToInt (seqLengthParam->load()));
     if (! running)
@@ -453,11 +530,7 @@ int FavKicksProcessor::renderSequencer (int numSamples)
         return sequencer.stop (events, maxEvents);
     }
 
-    if (! sequencerWasRunning)
-    {
-        sequencer.restart();   // Free-running: start on step 1
-        sequencerWasRunning = true;
-    }
+    sequencerWasRunning = true;   // Resumes where it was paused (CUE moves the position)
 
     StepSequencer::Settings settings;
     settings.pattern = stepPattern.load();
@@ -465,8 +538,13 @@ int FavKicksProcessor::renderSequencer (int numSamples)
     settings.shuffle = seqShuffleParam->load();
     settings.bpm = juce::jlimit (20.0, 400.0, static_cast<double> (getCurrentTempo()));
 
-    const int count = (standalone || ! hostIsPlaying) ? sequencer.processFree (settings, numSamples, events, maxEvents)
-                                                      : sequencer.processSynced (settings, hostPpq, numSamples, events, maxEvents);
+    const bool freeRunning = standalone || ! hostIsPlaying;
+    if (freeRunning)
+        settings.bpm *= 1.0 + bendAmount;   // Pitch bend only moves the free-running sequencer
+
+    const int count = freeRunning ? sequencer.processFree (settings, numSamples, events, maxEvents)
+                                  : sequencer.processSynced (settings, hostPpq, numSamples, events, maxEvents);
+    freePositionNow.store (sequencer.getFreePosition());
     currentStep.store (sequencer.getCurrentStep());
     playheadPosition.store (sequencer.getBlockStartPosition());
     return count;

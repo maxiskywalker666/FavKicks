@@ -106,3 +106,19 @@ add_executable(RenderKicks
     Source/Dsp/KickVoice.cpp
     Source/Dsp/KickEngine.cpp
 )
+
+# Standalone app: our own window, styled like LePlayer (hidden title bar, own buttons,
+# Options at the top right). Only the standalone target builds these files.
+if(TARGET FavKicks_Standalone)
+    target_compile_definitions(FavKicks_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+    target_sources(FavKicks_Standalone PRIVATE
+        Source/Standalone/StandaloneApp.cpp
+        Source/Standalone/StandaloneWindow.cpp
+        Source/Standalone/WindowControls.cpp)
+
+    if(APPLE)
+        target_sources(FavKicks_Standalone PRIVATE Source/Standalone/NativeWindow.mm)
+    else()
+        target_sources(FavKicks_Standalone PRIVATE Source/Standalone/NativeWindow.cpp)
+    endif()
+endif()

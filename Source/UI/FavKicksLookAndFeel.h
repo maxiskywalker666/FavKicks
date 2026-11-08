@@ -22,6 +22,11 @@ class FavKicksLookAndFeel : public juce::LookAndFeel_V4
 public:
     FavKicksLookAndFeel();
 
+    // Scroll bars: a slim groove with a rounded thumb
+    void drawScrollbar (juce::Graphics& g, juce::ScrollBar& scrollbar, int x, int y, int width, int height,
+                        bool isScrollbarVertical, int thumbStartPosition, int thumbSize,
+                        bool isMouseOver, bool isMouseDown) override;
+
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                            float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
                            juce::Slider& slider) override;
