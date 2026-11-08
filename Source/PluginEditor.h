@@ -11,6 +11,7 @@
 #include "UI/StepButton.h"
 #include "UI/RecordButton.h"
 #include "UI/DisplaySlider.h"
+#include "UI/BendKeys.h"
 
 #include <array>
 #include <memory>
@@ -139,8 +140,7 @@ private:
     // Step sequencer transport
     juce::TextButton playButton { "Play" };
     juce::TextButton cueButton { "Cue" };
-    juce::TextButton bendDownButton { "-" };   // Pitch bend, under the tempo display
-    juce::TextButton bendUpButton { "+" };
+    BendKeys bendKeys;   // Pitch bend, stuck to the right of the tempo display
     bool cueButtonHeld = false;
     bool cueKeyHeld = false;
     int bendButtonDirection = 0;

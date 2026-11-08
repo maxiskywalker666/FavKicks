@@ -234,7 +234,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     playButton.onClick = [this] { togglePlayPause(); };
     addAndMakeVisible (playButton);
 
-    cueButton.setTooltip ("Cue (C): while playing, back to the cue point; while paused, plays from the current step as long as it is held");
+    cueButton.setTooltip ("Cue (C): back to the start of the sequence. Paused, it plays while held; press Play meanwhile to keep playing");
     cueButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
     cueButton.setColour (juce::TextButton::textColourOffId, Theme::headerText);
     cueButton.onStateChange = [this]
@@ -250,24 +250,13 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     addAndMakeVisible (cueButton);
 
     // Pitch bend: held to slow down or speed up the sequencer (arrow keys too)
-    for (auto* bendButton : { &bendDownButton, &bendUpButton })
+    bendKeys.onBendChange = [this] (int direction)
     {
-        bendButton->getProperties().set (kCompactButtonProperty, true);
-        bendButton->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
-        bendButton->setColour (juce::TextButton::textColourOffId, Theme::headerText);
-        bendButton->onStateChange = [this, bendButton]
-        {
-            const int direction = bendButton == &bendUpButton ? 1 : -1;
-            if (bendButton->isDown())
-                bendButtonDirection = direction;
-            else if (bendButtonDirection == direction)
-                bendButtonDirection = 0;
-            setPitchBendFromControls();
-        };
-        addAndMakeVisible (*bendButton);
-    }
-    bendDownButton.setTooltip ("Pitch bend down: slows the sequencer while held (Left arrow)");
-    bendUpButton.setTooltip ("Pitch bend up: speeds the sequencer up while held (Right arrow)");
+        bendButtonDirection = direction;
+        setPitchBendFromControls();
+    };
+    addAndMakeVisible (bendKeys);
+    bpmSlider.getProperties().set (kJoinedRightProperty, true);
 
     recordButton.setToggleState (kickProcessor.isRecordArmed(), juce::dontSendNotification);
     recordButton.onClick = [this] { kickProcessor.setRecordArmed (recordButton.getToggleState()); };
@@ -286,7 +275,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     // Drag up/down or double-click to type the tempo.
     // Drag over the whole number or over the decimals (Shift: slower), double-click to type.
-    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kBpmDisplayWidth, 32);
+    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, kBpmDisplayWidth, 36);
     bpmSlider.setTooltip ("Tempo: drag over the whole number or the decimals (Shift: slower), double-click to type");
     addAndMakeVisible (bpmSlider);
     bpmAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, ParamIds::bpm, bpmSlider);
@@ -549,7 +538,11 @@ void FavKicksEditor::updateTempoDisplay()
 
 void FavKicksEditor::togglePlayPause()
 {
-    kickProcessor.setPlayerRunning (! kickProcessor.isPlayerRunning());
+    // Play while CUE is held: playback carries on when CUE is released.
+    if (kickProcessor.isCuePreviewing())
+        kickProcessor.keepPlayingAfterCue();
+    else
+        kickProcessor.setPlayerRunning (! kickProcessor.isPlayerRunning());
     updatePlayButton();
 }
 
@@ -1139,8 +1132,7 @@ void FavKicksEditor::timerCallback()
 
     // Bend keys light up while the bend is on
     const double bend = kickProcessor.getCurrentPitchBend();
-    bendDownButton.setColour (juce::TextButton::buttonColourId, bend < -1.0e-4 ? Theme::displayText : juce::Colours::transparentBlack);
-    bendUpButton.setColour (juce::TextButton::buttonColourId, bend > 1.0e-4 ? Theme::displayText : juce::Colours::transparentBlack);
+    bendKeys.setLitDirection (bend > 1.0e-4 ? 1 : (bend < -1.0e-4 ? -1 : 0));
 
     // P-LOCK: the last played note becomes the note being edited.
     const int noteOnCount = kickProcessor.getNoteOnCount();
@@ -1306,10 +1298,9 @@ void FavKicksEditor::resized()
     cueButton.setBounds (playButton.getX() - 6 - 54, 14, 54, 36);
     recordButton.setBounds (cueButton.getX() - 8 - 34, 15, 34, 34);
 
-    // Tempo display, with the pitch bend keys under it
-    bpmSlider.setBounds (recordButton.getX() - 10 - kBpmDisplayWidth, 8, kBpmDisplayWidth, 32);
-    bendDownButton.setBounds (bpmSlider.getX(), 43, kBpmDisplayWidth / 2 - 2, 15);
-    bendUpButton.setBounds (bpmSlider.getRight() - (kBpmDisplayWidth / 2 - 2), 43, kBpmDisplayWidth / 2 - 2, 15);
+    // Tempo display, with the pitch bend keys stuck to its right
+    bendKeys.setBounds (recordButton.getX() - 10 - 20, 14, 20, 36);
+    bpmSlider.setBounds (bendKeys.getX() - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
     bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, bpmSlider.getY() + 4, 46, 24);
 
     // Visualizer fills the space between the subtitle and the "BPM" caption

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "OptionsButton.h"
 #include "WindowControls.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -19,7 +20,7 @@ class StandaloneContent : public juce::Component,
                           private juce::Timer
 {
 public:
-    static constexpr int kTitleHeight = 28;
+    static constexpr int kTitleHeight = 22;
 
     explicit StandaloneContent (juce::StandalonePluginHolder& pluginHolder);
     ~StandaloneContent() override;
@@ -46,7 +47,7 @@ private:
     juce::StandalonePluginHolder& holder;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     WindowControls windowControls;
-    juce::TextButton optionsButton { "Options" };
+    OptionsButton optionsButton;
     juce::ComponentDragger windowDragger;
     bool usingFallbackDrag = false;
 };

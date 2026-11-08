@@ -57,10 +57,13 @@ public:
     void setPlayerRunning (bool shouldRun);   // Play / pause: pausing keeps the position
     bool isPlayerRunning() const;
 
-    // CUE, like a CD player: while playing, stops and goes back to the cue point; while
-    // paused, sets the cue point on the current step and plays as long as it is held.
+    // CUE, like a CD player, with the cue point at the start of the sequence: while
+    // playing, stops and goes back to the start; while paused, plays from the start as
+    // long as it is held. Play pressed meanwhile keeps the playback going.
     void cueDown();
     void cueUp();
+    bool isCuePreviewing() const;
+    void keepPlayingAfterCue();
 
     // Pitch bend, to line the sequencer up with another player by ear: while held, the
     // tempo moves up or down (gradually, up to the bend range); released, it snaps back.

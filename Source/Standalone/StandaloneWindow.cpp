@@ -25,9 +25,6 @@ StandaloneContent::StandaloneContent (juce::StandalonePluginHolder& pluginHolder
             NativeWindow::toggleFullScreen (*window);
     };
 
-    optionsButton.getProperties().set (kCompactButtonProperty, true);
-    optionsButton.setColour (juce::TextButton::textColourOffId, Theme::headerText);
-    optionsButton.setTriggeredOnMouseDown (true);
     optionsButton.onClick = [this] { showOptionsMenu(); };
     addAndMakeVisible (optionsButton);
 
@@ -99,8 +96,11 @@ void StandaloneContent::paint (juce::Graphics& g)
 void StandaloneContent::resized()
 {
     auto strip = getLocalBounds().removeFromTop (kTitleHeight);
+    // Same side margin as the editor's content, controls a little below the window edge
+    strip.removeFromTop (4);
     windowControls.setBounds (strip.getX() + 12, strip.getY(), WindowControls::idealWidth(), strip.getHeight());
-    optionsButton.setBounds (strip.getRight() - 12 - 64, strip.getY() + 5, 64, strip.getHeight() - 10);
+    const int optionsWidth = optionsButton.getIdealWidth();
+    optionsButton.setBounds (strip.getRight() - 24 - optionsWidth, strip.getY(), optionsWidth, strip.getHeight());
 
     if (editor != nullptr)
         editor->setTopLeftPosition (0, kTitleHeight);

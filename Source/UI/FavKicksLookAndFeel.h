@@ -8,6 +8,9 @@ inline constexpr const char* kCompactButtonProperty = "favkicksCompact";
 // Set to true on a stepped rotary slider: radial marks at each step replace the scale dots.
 inline constexpr const char* kStepMarksProperty = "favkicksStepMarks";
 
+// Set to true on a display whose right side continues into another control (square corners).
+inline constexpr const char* kJoinedRightProperty = "favkicksJoinedRight";
+
 // Set to true on a knob or fader whose value is locked for the selected note (P-LOCK).
 inline constexpr const char* kLockedProperty = "favkicksLocked";
 

@@ -169,10 +169,14 @@ void FavKicksLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int
 
     // Display only: the value text is drawn by the slider's text box on top.
     const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (0.5f);
+    const bool joinedRight = static_cast<bool> (slider.getProperties()[kJoinedRightProperty]);
+    juce::Path body;
+    body.addRoundedRectangle (bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(), 4.0f, 4.0f,
+                              true, ! joinedRight, true, ! joinedRight);
     g.setColour (Theme::display);
-    g.fillRoundedRectangle (bounds, 4.0f);
+    g.fillPath (body);
     g.setColour (Theme::headerSubText.withAlpha (slider.isMouseOverOrDragging() ? 0.9f : 0.5f));
-    g.drawRoundedRectangle (bounds, 4.0f, 1.0f);
+    g.strokePath (body, juce::PathStrokeType (1.0f));
 }
 
 void FavKicksLookAndFeel::drawFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider)

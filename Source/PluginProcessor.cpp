@@ -403,12 +403,21 @@ void FavKicksProcessor::cueDown()
         return;
     }
 
-    // Paused: the cue point goes on the current step, which plays while CUE is held
-    const double position = std::floor (freePositionNow.load() + 1.0e-6);
-    cuePosition.store (position);
-    pendingSeek.store (position);
+    // Paused: plays from the start while CUE is held
+    pendingSeek.store (cuePosition.load());
     playerRunning.store (true);
     cuePreviewing.store (true);
+}
+
+bool FavKicksProcessor::isCuePreviewing() const
+{
+    return cuePreviewing.load();
+}
+
+void FavKicksProcessor::keepPlayingAfterCue()
+{
+    cuePreviewing.store (false);   // Releasing CUE no longer stops
+    playerRunning.store (true);
 }
 
 void FavKicksProcessor::cueUp()

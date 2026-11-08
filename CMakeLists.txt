@@ -58,6 +58,7 @@ target_sources(FavKicks PRIVATE
     Source/UI/ModelKeyButton.cpp
     Source/UI/StepButton.cpp
     Source/UI/RecordButton.cpp
+    Source/UI/BendKeys.cpp
     Source/UI/TempoSlider.cpp
     Source/UI/DisplaySlider.cpp
     Source/UI/ArcVisualizer.cpp
@@ -114,7 +115,8 @@ if(TARGET FavKicks_Standalone)
     target_sources(FavKicks_Standalone PRIVATE
         Source/Standalone/StandaloneApp.cpp
         Source/Standalone/StandaloneWindow.cpp
-        Source/Standalone/WindowControls.cpp)
+        Source/Standalone/WindowControls.cpp
+        Source/Standalone/OptionsButton.cpp)
 
     if(APPLE)
         target_sources(FavKicks_Standalone PRIVATE Source/Standalone/NativeWindow.mm)
