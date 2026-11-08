@@ -50,6 +50,12 @@ public:
     double getBlockStartPosition() const;
     double getSamplesPerStep() const;
 
+    // Absolute step where the pattern's step 0 falls (a new pattern starts on a loop end).
+    // Positions inside the pattern count from there.
+    long long getOrigin() const;
+    void setOrigin (long long newOrigin);
+    double getPatternPosition() const;   // Block start, from the origin
+
 private:
     int render (const Settings& settings, double startPosition, int numSamples, Event* events, int maxEvents);
 
@@ -60,4 +66,5 @@ private:
     int currentStep = -1;
     double blockStartPosition = 0.0;
     double samplesPerStepNow = 1.0;
+    long long origin = 0;
 };

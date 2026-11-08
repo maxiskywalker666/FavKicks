@@ -14,6 +14,7 @@
 #include "UI/BendKeys.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -59,7 +60,6 @@ private:
     void showSelectedModel (int modelIndex);
     void resetToModelDefaults();
     void openSampleChooser();
-    void selectSampleModel();
     void timerCallback() override;
     void updatePlayButton();
     void updateTempoDisplay();
@@ -79,15 +79,27 @@ private:
     void loadSampleLayerFromFile (int layer, const juce::File& file);
     void openLayerChooser (int layer);
 
-    // Key row: model keys, saved tab keys and the "+ save" key, scrollable
-    void rebuildUserTabKeys();
+    // Kick row: model keys, saved kick keys and the "+ save" key, scrollable
+    void rebuildKickKeys();
     void refreshKeyStates();
     void layoutKeys();
-    void showTabMenu (int tabIndex);
-    void askNameAndSaveTab();
-    void askNameAndRenameTab (int tabIndex);
-    void askAndDeleteTab (int tabIndex);
-    bool isSampleTabActive (int tabIndex) const;
+    void showModelKeyMenu (int model);
+    void showKickMenu (int kickIndex);
+    void askNameAndSaveKick();
+    void onKickChanged();   // Another kick plays: keys, well and knobs follow
+
+    // Pattern row of the sequencer: PATTERN, saved patterns and "+ save", scrollable
+    void rebuildPatternKeys();
+    void refreshPatternKeys();
+    void layoutPatternKeys();
+    void showPatternMenu (int patternIndex);
+    void askNameAndSavePattern();
+
+    // Name dialog shared by kicks and patterns; onName runs with the trimmed name.
+    void askForName (const juce::String& title, const juce::String& message, const juce::String& defaultName,
+                     const juce::String& buttonText, std::function<void (const juce::String&)> onName);
+    void askToConfirm (const juce::String& title, const juce::String& message, const juce::String& buttonText,
+                       std::function<void()> onConfirm);
 
     FavKicksProcessor& kickProcessor;
 
@@ -104,7 +116,8 @@ private:
 
     // P-LOCK: with the mode on, the last played note is selected and the knobs edit its
     // locks (detached from the parameters). lockKey = -1 edits the base sound.
-    juce::ToggleButton noteLockButton { "P-Lock" };
+    juce::TextButton noteLockButton { "P-Lock" };   // In the sequencer: locks belong to the pattern
+    void updateNoteLockButton();
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> noteLockAttachment;
     juce::TextButton lockNoteButton;   // Selected note in the MACHINE title; click for the menu
     int lockKey = -1;   // MIDI note, or FavKicksProcessor::kStepKeyBase + step
@@ -123,13 +136,13 @@ private:
     void clearLockParam (int param);
     int lockParamForComponent (const juce::Component* component) const;   // Knob or blend fader, -1 otherwise
 
-    // Model and tab shown by the keys and the well: the selected note's source lock
-    // while editing P-LOCKs, otherwise the base sound's.
+    // Model and kick shown by the keys and the well: the selected note's source lock
+    // while editing P-LOCKs, otherwise the playing kick.
     int getShownModel() const;
-    int getShownTab() const;
+    int getShownKick() const;   // Saved index, or FavKicksProcessor::kScratchKick
     bool attachingControl = false;   // Attachments set values: those are not P-LOCK edits
     int lastShownModel = -2;
-    int lastShownTab = -2;
+    int lastShownKick = -2;
 
     juce::TextButton hitButton { "Hit" };
     juce::TextButton resetButton { "Reset" };
@@ -160,14 +173,22 @@ private:
     juce::Label blendRightLabel;
     juce::Label builtInInfoLabel;
 
-    // Saved tabs are keys right of SAMPLE (right-click: rename / delete), followed by a
-    // "+ save" key while the SAMPLE tab holds a sample. All keys scroll horizontally.
+    // Saved kicks are keys right of the model keys (right-click: save, revert, rename,
+    // delete), followed by a "+ save" key. All keys scroll horizontally.
     juce::Viewport keysViewport;
     juce::Component keysHolder;
-    std::vector<std::unique_ptr<ModelKeyButton>> userTabKeys;
-    juce::StringArray userTabNames;   // To detect renamed, added or removed tabs
-    std::unique_ptr<ModelKeyButton> saveTabKey;
-    std::unique_ptr<juce::AlertWindow> tabDialog;
+    std::vector<std::unique_ptr<ModelKeyButton>> kickKeys;
+    juce::StringArray kickKeyNames;   // To detect renamed, added or removed kicks
+    std::unique_ptr<ModelKeyButton> saveKickKey;
+    std::unique_ptr<juce::AlertWindow> nameDialog;
+
+    juce::Viewport patternViewport;
+    juce::Component patternHolder;
+    std::unique_ptr<ModelKeyButton> scratchPatternKey;
+    std::vector<std::unique_ptr<ModelKeyButton>> patternKeys;
+    juce::StringArray patternKeyNames;
+    std::unique_ptr<ModelKeyButton> savePatternKey;
+    ModelKeyButton* getPatternKey (int patternIndex) const;
 
     juce::TextButton loadLayerBButton { "Load B" };
     juce::Label layerBNameLabel;

@@ -50,9 +50,16 @@ void ModelKeyButton::paintButton (juce::Graphics& g, bool isMouseOverButton, boo
     g.setColour (Theme::keyEdge.withMultipliedAlpha (alpha));
     g.drawRoundedRectangle (key, 4.0f, 1.0f);
 
-    g.setFont (Theme::boldFont (19.0f));
+    g.setFont (Theme::boldFont (textHeight));
     g.setColour (Theme::keyText.withMultipliedAlpha (alpha));
-    g.drawText (getButtonText().toUpperCase(), key, juce::Justification::centred);
+    g.drawText (getButtonText().toUpperCase(), key.reduced (modified ? 8.0f : 0.0f, 0.0f), juce::Justification::centred);
+
+    // Modified: dark dot in the top right corner
+    if (modified)
+    {
+        g.setColour (Theme::keyText.withMultipliedAlpha (alpha * 0.85f));
+        g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ key.getRight() - 7.0f, key.getY() + 7.0f }));
+    }
 }
 
 void ModelKeyButton::mouseDown (const juce::MouseEvent& e)
@@ -72,8 +79,23 @@ void ModelKeyButton::setShowsLed (bool shouldShow)
     repaint();
 }
 
+void ModelKeyButton::setModified (bool isModified)
+{
+    if (modified == isModified)
+        return;
+
+    modified = isModified;
+    repaint();
+}
+
+void ModelKeyButton::setTextHeight (float newHeight)
+{
+    textHeight = newHeight;
+    repaint();
+}
+
 int ModelKeyButton::getIdealWidth (int minimumWidth, int maximumWidth) const
 {
-    const auto textWidth = juce::TextLayout::getStringWidth (Theme::boldFont (19.0f), getButtonText().toUpperCase());
-    return juce::jlimit (minimumWidth, maximumWidth, juce::roundToInt (textWidth) + 24);
+    const auto textWidth = juce::TextLayout::getStringWidth (Theme::boldFont (textHeight), getButtonText().toUpperCase());
+    return juce::jlimit (minimumWidth, maximumWidth, juce::roundToInt (textWidth) + 24 + 12);   // Room for the modified dot
 }

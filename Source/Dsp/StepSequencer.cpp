@@ -81,12 +81,13 @@ int StepSequencer::render (const Settings& settings, double startPosition, int n
     const auto last = static_cast<long long> (std::floor (endPosition)) + 1;
     for (long long n = first; n <= last; ++n)
     {
-        const double time = static_cast<double> (n) + ((n % 2 != 0) ? swing : 0.0);
+        const long long index = n - origin;   // Step count inside the pattern
+        const double time = static_cast<double> (n) + ((index % 2 != 0) ? swing : 0.0);
         if (time < startPosition || time >= endPosition)
             continue;
 
         const double samplePos = (time - startPosition) * samplesPerStep;
-        const int step = static_cast<int> (((n % length) + length) % length);
+        const int step = static_cast<int> (((index % length) + length) % length);
 
         // The previous note ends before this one if its gate runs out first.
         if (samplesUntilNoteOff >= 0.0 && samplesUntilNoteOff <= samplePos)
@@ -113,8 +114,9 @@ int StepSequencer::render (const Settings& settings, double startPosition, int n
         samplesUntilNoteOff -= static_cast<double> (numSamples);
 
     // The playhead shows the step being played (swing ignored for the display).
-    const auto now = static_cast<long long> (std::floor (endPosition - 1.0e-9));
-    currentStep = static_cast<int> (((now % length) + length) % length);
+    // Before the origin (the end of the previous pattern's loop), nothing of this pattern plays yet.
+    const auto now = static_cast<long long> (std::floor (endPosition - 1.0e-9)) - origin;
+    currentStep = now < 0 ? -1 : static_cast<int> (now % length);
 
     return count;
 }
@@ -132,4 +134,19 @@ double StepSequencer::getBlockStartPosition() const
 double StepSequencer::getSamplesPerStep() const
 {
     return samplesPerStepNow;
+}
+
+long long StepSequencer::getOrigin() const
+{
+    return origin;
+}
+
+void StepSequencer::setOrigin (long long newOrigin)
+{
+    origin = newOrigin;
+}
+
+double StepSequencer::getPatternPosition() const
+{
+    return blockStartPosition - static_cast<double> (origin);
 }

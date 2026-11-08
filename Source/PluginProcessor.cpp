@@ -14,45 +14,115 @@
 namespace
 {
     constexpr double kMaxSampleSeconds = 10.0;
-    constexpr const char* kSamplePathProperty = "samplePath";     // SAMPLE tab, layer A
-    constexpr const char* kSamplePathBProperty = "samplePathB";   // SAMPLE tab, layer B
-    constexpr const char* kActiveTabProperty = "activeTab";       // Id of the selected saved tab
+    constexpr const char* kSamplePathProperty = "samplePath";     // Sessions before kicks: SAMPLE tab, layer A
+    constexpr const char* kSamplePathBProperty = "samplePathB";   // Sessions before kicks: SAMPLE tab, layer B
+    constexpr const char* kActiveTabProperty = "activeTab";       // Sessions before kicks: selected saved tab
     constexpr const char* kBpmFollowsHostProperty = "bpmFollowsHost";
     const juce::Identifier kSequenceType ("Sequence");
     const juce::Identifier kPatternProperty ("pattern");
+    const juce::Identifier kKicksType ("Kicks");
+    const juce::Identifier kPatternsType ("Patterns");
+    const juce::Identifier kScratchType ("Scratch");
+    const juce::Identifier kEditType ("Edit");
+    const juce::Identifier kIdProperty ("id");
+    const juce::Identifier kActiveProperty ("active");
+    const juce::Identifier kActiveModifiedProperty ("activeModified");
+    const juce::Identifier kScratchModelProperty ("scratchModel");
+    const juce::Identifier kModelProperty ("model");
+    const char* const kLayerPathProperties[] = { "layerA", "layerB" };
+
+    constexpr int kTimerMs = 10;              // Pattern changes at the loop end need a quick look
+    constexpr int kHousekeepingTicks = 10;    // Every 100 ms
+    constexpr double kSwitchWindow = 0.45;    // Steps before the loop end where a queued pattern takes over
+
+    constexpr int kTimbreChunk = 32;          // Samples between live timbre updates while the sequencer plays
+    constexpr double kPitchBendRange = 0.05;        // ±5 % of the tempo, like LePlayer
+    constexpr double kPitchBendRampSeconds = 1.2;   // Time to reach the full bend
+    constexpr double kHoldGapSeconds = 0.05;  // A knob still for longer than this is recorded as held
+
+    constexpr std::uint32_t kAllTimbreLocks = TimbreLock::tone | TimbreLock::drive | TimbreLock::compress | TimbreLock::level
+                                            | TimbreLock::filterFreq | TimbreLock::filterReso | TimbreLock::filterEnv;
+
+    // TimbreLock bit of a lockable control, 0 for controls set at trigger time only
+    std::uint32_t timbreLockFor (int param)
+    {
+        switch (param)
+        {
+            case NoteLocks::tone:       return TimbreLock::tone;
+            case NoteLocks::drive:      return TimbreLock::drive;
+            case NoteLocks::compress:   return TimbreLock::compress;
+            case NoteLocks::level:      return TimbreLock::level;
+            case NoteLocks::filterFreq: return TimbreLock::filterFreq;
+            case NoteLocks::filterReso: return TimbreLock::filterReso;
+            case NoteLocks::filterEnv:  return TimbreLock::filterEnv;
+            default:                    return 0;
+        }
+    }
+
+    // Sets a parameter as one gesture, only if it changes.
+    void setParameterValue (juce::AudioProcessorValueTreeState& state, const char* paramId, float value)
+    {
+        auto* param = state.getParameter (paramId);
+        if (param == nullptr)
+            return;
+
+        const float normalised = param->convertTo0to1 (value);
+        if (std::abs (param->getValue() - normalised) < 1.0e-7f)
+            return;
+
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (normalised);
+        param->endChangeGesture();
+    }
 }
 
 FavKicksProcessor::FavKicksProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       // State tree type kept from the KickLab days so older sessions still load
       parameters (*this, nullptr, "KickLabState", createParameterLayout()),
-      sampleTabs ([this] (const juce::File& file) { return readSampleFile (file); })
+      kickLibrary ([this] (const juce::File& file) { return readSampleFile (file); })
 {
     modelParam = parameters.getRawParameterValue (ParamIds::model);
     for (int i = 0; i < NoteLocks::numParams; ++i)
         soundParams[static_cast<size_t> (i)] = parameters.getRawParameterValue (NoteLocks::getParamId (i));
+    for (int i = 0; i < KickParams::numParams; ++i)
+        kickParams[static_cast<size_t> (i)] = parameters.getRawParameterValue (KickParams::getParamId (i));
     noteLocksParam = parameters.getRawParameterValue (ParamIds::noteLocks);
     seqLengthParam = parameters.getRawParameterValue (ParamIds::seqLength);
     seqShuffleParam = parameters.getRawParameterValue (ParamIds::seqShuffle);
     loopSyncParam = parameters.getRawParameterValue (ParamIds::loopSync);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
-    parameters.addParameterListener (ParamIds::bpm, this);
-    sampleBlendParam = parameters.getRawParameterValue (ParamIds::sampleBlend);
-
     keyTrackingParam = parameters.getRawParameterValue (ParamIds::keyTracking);
+
+    for (const auto* id : { ParamIds::bpm, ParamIds::seqLength, ParamIds::seqShuffle, ParamIds::noteLocks })
+        parameters.addParameterListener (id, this);
 
     formatManager.registerBasicFormats();
     loadBuiltInSamples();
+
+    // A new kick: every control at its default (the model's original sound)
+    for (int i = 0; i < KickParams::numParams; ++i)
+        if (auto* param = parameters.getParameter (KickParams::getParamId (i)))
+            defaultKick.values[static_cast<size_t> (i)] = param->convertFrom0to1 (param->getDefaultValue());
+
+    for (size_t m = 0; m < kNumModels; ++m)
+    {
+        scratchKicks[m] = defaultKick;
+        scratchKicks[m].model = static_cast<int> (m);
+    }
+    scratchModel = juce::jlimit (0, getNumKickModels() - 1, juce::roundToInt (modelParam->load()));
+
     loadSlotsFromDisk();
-    sampleTabs.loadSavedTabsFromDisk();
-    publishNoteLocks();
-    startTimer (1000);
+    kickLibrary.loadFromDisk (defaultKick);
+    patternLibrary.loadFromDisk();
+    publishActiveKick();
+    startTimer (kTimerMs);
 }
 
 FavKicksProcessor::~FavKicksProcessor()
 {
-    flushTabLocks();
-    parameters.removeParameterListener (ParamIds::bpm, this);
+    for (const auto* id : { ParamIds::bpm, ParamIds::seqLength, ParamIds::seqShuffle, ParamIds::noteLocks })
+        parameters.removeParameterListener (id, this);
     stopTimer();
 }
 
@@ -75,7 +145,7 @@ bool FavKicksProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
     return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
 }
 
-void FavKicksProcessor::applySoundValues (KickControls& c, const SoundValues& v) const
+void FavKicksProcessor::applySoundValues (KickControls& c, const SoundValues& v, bool loopSync) const
 {
     c.tuneSemitones = v[NoteLocks::tune];
     c.decayScale = v[NoteLocks::decay];
@@ -92,7 +162,7 @@ void FavKicksProcessor::applySoundValues (KickControls& c, const SoundValues& v)
     c.filterEnvAmount = v[NoteLocks::filterEnv];
     c.filterEnvelope = { v[NoteLocks::filterAttack], v[NoteLocks::filterDecay], v[NoteLocks::filterSustain], v[NoteLocks::filterRelease] };
 
-    if (loopSyncParam->load() > 0.5f)
+    if (loopSync)
     {
         // Synced: a note division of the tempo in use
         const int division = juce::roundToInt (v[NoteLocks::loopDivision]);
@@ -124,12 +194,22 @@ void FavKicksProcessor::applySoundValues (KickControls& c, const SoundValues& v)
     }
 }
 
-void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<const KickSample>& sampleA,
-                                       const std::shared_ptr<const KickSample>& sampleB) const
+void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<const KickSample>& layerA,
+                                       const std::shared_ptr<const KickSample>& layerB) const
 {
-    c.sample = sampleA;
-    c.sampleB = sampleB;
-    c.layerSample = audioThreadSlots[static_cast<size_t> (c.model)];
+    // Layer A is the Sample model's first layer, or the sample layered with a synth model.
+    if (c.model == KickModelId::Sample)
+    {
+        c.sample = layerA;
+        c.sampleB = layerB;
+        c.layerSample = nullptr;
+    }
+    else
+    {
+        c.sample = nullptr;
+        c.sampleB = nullptr;
+        c.layerSample = modelHasSlot (static_cast<int> (c.model)) ? layerA : nullptr;
+    }
 
     if (c.model == KickModelId::LinnDrum)
     {
@@ -140,30 +220,6 @@ void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<co
     {
         c.builtInSampleA = builtInSample707Kick1;
         c.builtInSampleB = builtInSample707Kick2;
-    }
-}
-
-namespace
-{
-    constexpr int kTimbreChunk = 32;          // Samples between live timbre updates while the sequencer plays
-    constexpr double kPitchBendRange = 0.05;        // ±5 % of the tempo, like LePlayer
-    constexpr double kPitchBendRampSeconds = 1.2;   // Time to reach the full bend
-    constexpr double kHoldGapSeconds = 0.05;  // A knob still for longer than this is recorded as held
-
-    // TimbreLock bit of a lockable control, 0 for controls set at trigger time only
-    std::uint32_t timbreLockFor (int param)
-    {
-        switch (param)
-        {
-            case NoteLocks::tone:       return TimbreLock::tone;
-            case NoteLocks::drive:      return TimbreLock::drive;
-            case NoteLocks::compress:   return TimbreLock::compress;
-            case NoteLocks::level:      return TimbreLock::level;
-            case NoteLocks::filterFreq: return TimbreLock::filterFreq;
-            case NoteLocks::filterReso: return TimbreLock::filterReso;
-            case NoteLocks::filterEnv:  return TimbreLock::filterEnv;
-            default:                    return 0;
-        }
     }
 }
 
@@ -178,9 +234,7 @@ void FavKicksProcessor::startNote (int note, float velocity, const KickControls&
     }
 
     // Locks on top of the base sound: the note's (P-LOCK on), then the step's.
-    const auto& noteTable = (baseControls.model == KickModelId::Sample && audioThreadTabLocks != nullptr) ? audioThreadTabLocks
-                                                                                                          : audioThreadSessionLocks;
-    const bool useNote = noteLocksParam->load() > 0.5f && noteTable != nullptr && noteTable->locks.hasAnyLock (note);
+    const bool useNote = noteLocksParam->load() > 0.5f && audioThreadNoteLocks != nullptr && audioThreadNoteLocks->locks.hasAnyLock (note);
     const bool useStep = step >= 0 && audioThreadStepLocks != nullptr && audioThreadStepLocks->locks.hasAnyLock (step);
 
     // Order: base sound, automation, the note's locks, the step's locks.
@@ -194,8 +248,20 @@ void FavKicksProcessor::startNote (int note, float velocity, const KickControls&
     }
 
     KickControls locked = baseControls;
+    bool loopSync = loopSyncParam->load() > 0.5f;
     const auto applyLocks = [&] (const PublishedLocks& table, int index)
     {
+        // Another kick: its own model, samples and settings replace the playing kick's.
+        const auto& source = table.sources[static_cast<size_t> (index)];
+        if (source.model >= 0)
+        {
+            locked.model = static_cast<KickModelId> (source.model);
+            assignSamples (locked, source.layerA, source.layerB);
+            values = source.values;
+            loopSync = source.loopSync;
+            locked.lockedTimbre = kAllTimbreLocks;   // The playing kick's live timbre is not this one's
+        }
+
         for (int i = 0; i < NoteLocks::numParams; ++i)
         {
             if (! table.locks.has (index, i))
@@ -204,20 +270,13 @@ void FavKicksProcessor::startNote (int note, float velocity, const KickControls&
             values[static_cast<size_t> (i)] = table.locks.get (index, i);
             locked.lockedTimbre |= timbreLockFor (i);   // Live automation leaves it alone
         }
-
-        const auto& source = table.sources[static_cast<size_t> (index)];
-        if (source.model >= 0)
-        {
-            locked.model = static_cast<KickModelId> (source.model);
-            assignSamples (locked, source.sampleA, source.sampleB);
-        }
     };
 
     if (useNote)
-        applyLocks (*noteTable, note);
+        applyLocks (*audioThreadNoteLocks, note);
     if (useStep)
         applyLocks (*audioThreadStepLocks, step);
-    applySoundValues (locked, values);
+    applySoundValues (locked, values, loopSync);
 
     engine.setControls (locked);
     engine.noteOn (note, velocity);
@@ -233,15 +292,14 @@ KickControls FavKicksProcessor::readControls()
 
     for (size_t i = 0; i < baseSoundValues.size(); ++i)
         baseSoundValues[i] = soundParams[i]->load();
-    applySoundValues (c, baseSoundValues);
+    applySoundValues (c, baseSoundValues, loopSyncParam->load() > 0.5f);
 
     // Pick up edited note locks; if the lock is busy, keep the previous ones for this block.
     {
         const juce::SpinLock::ScopedTryLockType lock (noteLockLock);
         if (lock.isLocked())
         {
-            audioThreadSessionLocks = publishedSessionLocks;
-            audioThreadTabLocks = publishedTabLocks;
+            audioThreadNoteLocks = publishedNoteLocks;
             audioThreadStepLocks = publishedStepLocks;
         }
     }
@@ -251,12 +309,11 @@ KickControls FavKicksProcessor::readControls()
         const juce::SpinLock::ScopedTryLockType lock (sampleLock);
         if (lock.isLocked())
         {
-            audioThreadSampleA = currentSampleA;
-            audioThreadSampleB = currentSampleB;
-            audioThreadSlots = modelSlots;
+            audioThreadLayerA = currentLayerA;
+            audioThreadLayerB = currentLayerB;
         }
     }
-    assignSamples (c, audioThreadSampleA, audioThreadSampleB);
+    assignSamples (c, audioThreadLayerA, audioThreadLayerB);
 
     return c;
 }
@@ -398,13 +455,13 @@ void FavKicksProcessor::cueDown()
     {
         // Playing: stop and go back to the cue point
         playerRunning.store (false);
-        pendingSeek.store (cuePosition.load());
+        pendingSeek.store (0.0);   // The cue point is the start of the pattern
         cuePreviewing.store (false);
         return;
     }
 
     // Paused: plays from the start while CUE is held
-    pendingSeek.store (cuePosition.load());
+    pendingSeek.store (0.0);   // The cue point is the start of the pattern
     playerRunning.store (true);
     cuePreviewing.store (true);
 }
@@ -426,7 +483,7 @@ void FavKicksProcessor::cueUp()
         return;
 
     playerRunning.store (false);
-    pendingSeek.store (cuePosition.load());
+    pendingSeek.store (0.0);   // The cue point is the start of the pattern
 }
 
 void FavKicksProcessor::startPitchBend (int direction)
@@ -505,14 +562,6 @@ float FavKicksProcessor::getCurrentTempo() const
     return (bpmFollowsHost.load() && host > 0.0f) ? host : bpmParam->load();
 }
 
-void FavKicksProcessor::parameterChanged (const juce::String& parameterID, float)
-{
-    // The BPM parameter is never written by the plugin while following the host,
-    // so any change comes from the user (or host automation): stop following.
-    if (parameterID == ParamIds::bpm)
-        bpmFollowsHost.store (false);
-}
-
 int FavKicksProcessor::renderSequencer (int numSamples)
 {
     auto* events = sequencerEvents.data();
@@ -522,10 +571,13 @@ int FavKicksProcessor::renderSequencer (int numSamples)
     const bool standalone = wrapperType == wrapperType_Standalone;
     const bool running = playerRunning.load() && (standalone || hostIsPlaying);
 
-    // A cue jump requested by the editor
+    // A cue jump requested by the editor: back to the start of the pattern
     const double seek = pendingSeek.exchange (-1.0);
     if (seek >= 0.0)
+    {
         sequencer.setFreePosition (seek);
+        sequencer.setOrigin (0);
+    }
 
     updatePitchBend (numSamples);
 
@@ -534,6 +586,7 @@ int FavKicksProcessor::renderSequencer (int numSamples)
     if (! running)
     {
         sequencerWasRunning = false;
+        pendingOriginLoop.store (0);
         currentStep.store (-1);
         playheadPosition.store (-1.0);
         return sequencer.stop (events, maxEvents);
@@ -541,21 +594,30 @@ int FavKicksProcessor::renderSequencer (int numSamples)
 
     sequencerWasRunning = true;   // Resumes where it was paused (CUE moves the position)
 
+    const bool freeRunning = standalone || ! hostIsPlaying;
+
+    // A new pattern starts at the end of the loop that was playing: its step 0 goes there.
+    if (const int oldLoop = pendingOriginLoop.exchange (0); oldLoop > 0)
+    {
+        const double start = freeRunning ? sequencer.getFreePosition() : hostPpq * 4.0;
+        const auto origin = sequencer.getOrigin();
+        const auto loops = static_cast<long long> (std::round ((start - static_cast<double> (origin)) / oldLoop));
+        sequencer.setOrigin (origin + loops * oldLoop);
+    }
+
     StepSequencer::Settings settings;
     settings.pattern = stepPattern.load();
     settings.length = juce::roundToInt (seqLengthParam->load());
     settings.shuffle = seqShuffleParam->load();
     settings.bpm = juce::jlimit (20.0, 400.0, static_cast<double> (getCurrentTempo()));
 
-    const bool freeRunning = standalone || ! hostIsPlaying;
     if (freeRunning)
         settings.bpm *= 1.0 + bendAmount;   // Pitch bend only moves the free-running sequencer
 
     const int count = freeRunning ? sequencer.processFree (settings, numSamples, events, maxEvents)
                                   : sequencer.processSynced (settings, hostPpq, numSamples, events, maxEvents);
-    freePositionNow.store (sequencer.getFreePosition());
     currentStep.store (sequencer.getCurrentStep());
-    playheadPosition.store (sequencer.getBlockStartPosition());
+    playheadPosition.store (sequencer.getPatternPosition());
     return count;
 }
 
@@ -564,7 +626,7 @@ double FavKicksProcessor::automationPositionAt (int samplePosition) const
     if (! sequencerRunningNow)
         return -1.0;
 
-    return sequencer.getBlockStartPosition() + static_cast<double> (samplePosition) / sequencer.getSamplesPerStep();
+    return sequencer.getPatternPosition() + static_cast<double> (samplePosition) / sequencer.getSamplesPerStep();
 }
 
 void FavKicksProcessor::applyAutomation (SoundValues& values, double position) const
@@ -586,7 +648,7 @@ void FavKicksProcessor::updateLiveTimbre (const KickControls& baseControls, int 
     auto liveValues = baseSoundValues;
     applyAutomation (liveValues, automationPositionAt (samplePosition));
     KickControls live = baseControls;
-    applySoundValues (live, liveValues);
+    applySoundValues (live, liveValues, loopSyncParam->load() > 0.5f);
     engine.updateTimbre (live);
 }
 
@@ -598,7 +660,7 @@ void FavKicksProcessor::recordAutomation (int numSamples)
     const auto touched = touchedParams.load();
     const bool canRecord = sequencerRunningNow && recordArmed.load() && automationAvailable;
     const double samplesPerStep = sequencer.getSamplesPerStep();
-    const double start = sequencer.getBlockStartPosition();   // Absolute, in steps
+    const double start = sequencer.getPatternPosition();   // In steps from the pattern's start
     const double end = start + static_cast<double> (numSamples) / samplesPerStep;
     const auto loop = static_cast<double> (automationLoopSteps);
     const double holdGap = kHoldGapSeconds * currentSampleRate / samplesPerStep;
@@ -640,6 +702,7 @@ void FavKicksProcessor::recordAutomation (int numSamples)
 
         const float value = baseSoundValues[static_cast<size_t> (i)];
         eraseSpan (i);
+        automationRecorded.store (true);
 
         if (! pass.active)
         {
@@ -665,7 +728,7 @@ void FavKicksProcessor::publishAutomationForEditor()
     if (! automationAvailable)
         return;
 
-    const double position = sequencerRunningNow ? sequencer.getBlockStartPosition() : -1.0;
+    const double position = sequencerRunningNow ? sequencer.getPatternPosition() : -1.0;
     for (int i = 0; i < NoteLocks::numParams; ++i)
     {
         float value = 0.0f;
@@ -731,6 +794,8 @@ void FavKicksProcessor::clearAutomation (int param)
         return;
 
     const juce::SpinLock::ScopedLockType lock (automation.getLock());
+    if (automation.hasAny (param))
+        markPatternEdited();
     automation.clear (param);
     automationExists[static_cast<size_t> (param)].store (false);
     automationNow[static_cast<size_t> (param)].store (std::numeric_limits<float>::quiet_NaN());
@@ -755,7 +820,7 @@ void FavKicksProcessor::syncAutomationLength()
 
 void FavKicksProcessor::setStepOn (int step, bool shouldBeOn)
 {
-    if (step < 0 || step >= StepSequencer::kNumSteps)
+    if (step < 0 || step >= StepSequencer::kNumSteps || isStepOn (step) == shouldBeOn)
         return;
 
     const auto bit = std::uint64_t { 1 } << step;
@@ -763,6 +828,7 @@ void FavKicksProcessor::setStepOn (int step, bool shouldBeOn)
         stepPattern.fetch_or (bit);
     else
         stepPattern.fetch_and (~bit);
+    markPatternEdited();
 }
 
 int FavKicksProcessor::getCurrentStep() const
@@ -835,112 +901,205 @@ std::shared_ptr<const KickSample> FavKicksProcessor::readSampleFile (const juce:
     return reader != nullptr ? readMonoSample (*reader) : nullptr;
 }
 
-void FavKicksProcessor::publishActiveTab()
+// --- Kicks
+
+KickSettings* FavKicksProcessor::activeKickSettings()
 {
-    auto layerA = sampleTabs.getLayer (0);
-    auto layerB = sampleTabs.getLayer (1);
+    if (auto* kick = kickLibrary.getCurrent (activeKick))
+        return kick;
+    return &scratchKicks[static_cast<size_t> (scratchModel)];
+}
 
-    for (const auto& sample : { layerA, layerB })
-        if (sample != nullptr && std::find (retainedSamples.begin(), retainedSamples.end(), sample) == retainedSamples.end())
-            retainedSamples.push_back (sample);
+const KickSettings* FavKicksProcessor::activeKickSettings() const
+{
+    if (const auto* kick = kickLibrary.getCurrent (activeKick))
+        return kick;
+    return &scratchKicks[static_cast<size_t> (scratchModel)];
+}
 
+const KickSettings* FavKicksProcessor::findKick (int model, int savedIndex) const
+{
+    if (savedIndex >= 0)
+        return kickLibrary.getCurrent (savedIndex);
+    if (model < 0 || model >= static_cast<int> (kNumModels))
+        return nullptr;
+    return &scratchKicks[static_cast<size_t> (model)];
+}
+
+KickSettings FavKicksProcessor::readLiveKick() const
+{
+    auto kick = *activeKickSettings();
+    kick.model = juce::jlimit (0, getNumKickModels() - 1, juce::roundToInt (modelParam->load()));
+    for (size_t i = 0; i < kickParams.size(); ++i)
+        kick.values[i] = kickParams[i]->load();
+    return kick;
+}
+
+void FavKicksProcessor::captureActiveKick()
+{
+    const int model = juce::jlimit (0, getNumKickModels() - 1, juce::roundToInt (modelParam->load()));
+
+    // The model changed from outside (host automation) while a model key plays: that
+    // model's key takes over, with its own samples.
+    if (activeKick == kScratchKick && model != scratchModel)
     {
-        const juce::SpinLock::ScopedLockType lock (sampleLock);
-        currentSampleA = std::move (layerA);
-        currentSampleB = std::move (layerB);
+        scratchModel = model;
+        publishActiveKick();
     }
 
-    publishNoteLocks();   // Notes locked to a tab follow its new samples
+    auto* kick = activeKickSettings();
+    kick->model = model;
+    for (size_t i = 0; i < kickParams.size(); ++i)
+        kick->values[i] = kickParams[i]->load();
 }
 
-bool FavKicksProcessor::loadSampleLayer (int layer, const juce::File& file)
+void FavKicksProcessor::applyKickToParameters (const KickSettings& settings)
 {
-    if (! sampleTabs.loadLayer (layer, file))
-        return false;
-
-    publishActiveTab();
-    return true;
+    setParameterValue (parameters, ParamIds::model, static_cast<float> (settings.model));
+    for (int i = 0; i < KickParams::numParams; ++i)
+        setParameterValue (parameters, KickParams::getParamId (i), settings.values[static_cast<size_t> (i)]);
 }
 
-juce::String FavKicksProcessor::getSampleLayerName (int layer) const
+void FavKicksProcessor::switchToKick (int savedIndex, int model)
 {
-    return sampleTabs.getLayerName (layer);
+    captureActiveKick();
+
+    activeKick = (savedIndex >= 0 && savedIndex < kickLibrary.getNumKicks()) ? savedIndex : kScratchKick;
+    if (activeKick == kScratchKick)
+        scratchModel = juce::jlimit (0, getNumKickModels() - 1, model);
+
+    const auto settings = *activeKickSettings();
+    publishActiveKick();
+    applyKickToParameters (settings);
+    lastCapturedValues = settings.values;
 }
 
-bool FavKicksProcessor::hasSampleLayer (int layer) const
+int FavKicksProcessor::getNumSavedKicks() const
 {
-    return sampleTabs.getLayer (layer) != nullptr;
+    return kickLibrary.getNumKicks();
 }
 
-int FavKicksProcessor::getNumSavedTabs() const
+juce::String FavKicksProcessor::getSavedKickName (int index) const
 {
-    return sampleTabs.getNumSaved();
+    return kickLibrary.getName (index);
 }
 
-juce::String FavKicksProcessor::getSavedTabName (int tabIndex) const
+int FavKicksProcessor::getSavedKickModel (int index) const
 {
-    return sampleTabs.getSavedName (tabIndex);
+    if (index == activeKick)
+        return juce::roundToInt (modelParam->load());
+    const auto* kick = kickLibrary.getCurrent (index);
+    return kick != nullptr ? kick->model : -1;
 }
 
-int FavKicksProcessor::getActiveSampleTab() const
+bool FavKicksProcessor::isSavedKickModified (int index) const
 {
-    return sampleTabs.getActive();
-}
-
-void FavKicksProcessor::selectSampleTab (int tabIndex)
-{
-    flushTabLocks();
-    sampleTabs.setActive (tabIndex);
-    publishActiveTab();
-    loadTabLocks();
-
-    // Each tab remembers its A/B blend.
-    if (auto* param = parameters.getParameter (ParamIds::sampleBlend))
+    if (index >= 0 && index == activeKick)
     {
-        param->beginChangeGesture();
-        param->setValueNotifyingHost (param->convertTo0to1 (sampleTabs.getBlend()));
-        param->endChangeGesture();
+        const auto* saved = kickLibrary.getSaved (index);
+        return saved != nullptr && ! readLiveKick().sameSoundAs (*saved);
     }
-
-    if (auto* param = parameters.getParameter (ParamIds::model))
-    {
-        param->beginChangeGesture();
-        param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (KickModelId::Sample)));
-        param->endChangeGesture();
-    }
+    return kickLibrary.isModified (index);
 }
 
-int FavKicksProcessor::saveSampleTabAs (const juce::String& name)
+int FavKicksProcessor::getActiveKick() const
 {
-    // The new tab copies the active one: its samples, blend and note locks.
-    sampleTabs.setBlend (sampleBlendParam->load());
-    flushTabLocks();
-    const auto& locks = sampleTabs.getActive() == SampleTabs::kScratch ? sessionLocks : tabLocks;
-    const int index = sampleTabs.saveActiveAs (name, locks.toValueTree());
-    if (index >= 0)
-        selectSampleTab (index);
+    return activeKick;
+}
+
+void FavKicksProcessor::selectScratchKick (int model)
+{
+    switchToKick (kScratchKick, model);
+}
+
+void FavKicksProcessor::selectSavedKick (int index)
+{
+    switchToKick (index, scratchModel);
+}
+
+int FavKicksProcessor::saveKickAs (const juce::String& name)
+{
+    captureActiveKick();
+    const auto settings = *activeKickSettings();
+    const int index = kickLibrary.add (name, settings);
+    if (index < 0)
+        return -1;
+
+    // The edits went into the new kick: a saved kick it came from goes back to its saved state.
+    if (activeKick >= 0)
+        kickLibrary.revert (activeKick);
+
+    activeKick = index;
+    publishActiveKick();
     return index;
 }
 
-void FavKicksProcessor::renameSavedTab (int tabIndex, const juce::String& newName)
+bool FavKicksProcessor::saveActiveKick()
 {
-    sampleTabs.renameSaved (tabIndex, newName);
+    if (activeKick < 0)
+        return false;
+
+    captureActiveKick();
+    const bool saved = kickLibrary.save (activeKick);
+    publishActiveKick();
+    return saved;
 }
 
-void FavKicksProcessor::deleteSavedTab (int tabIndex)
+void FavKicksProcessor::revertActiveKick()
 {
-    const bool wasActive = (sampleTabs.getActive() == tabIndex);
-    if (wasActive)
-        tabLocksDirty = false;   // Its folder is about to go
-    else
-        flushTabLocks();
-    sampleTabs.deleteSaved (tabIndex);
+    if (activeKick < 0)
+        return;
 
-    if (wasActive)
-        selectSampleTab (SampleTabs::kScratch);
-    else
-        publishActiveTab();
-    loadTabLocks();
+    kickLibrary.revert (activeKick);
+    const auto settings = *activeKickSettings();
+    publishActiveKick();
+    applyKickToParameters (settings);
+    lastCapturedValues = settings.values;
+}
+
+void FavKicksProcessor::renameSavedKick (int index, const juce::String& newName)
+{
+    kickLibrary.rename (index, newName);
+}
+
+void FavKicksProcessor::deleteSavedKick (int index)
+{
+    if (index < 0 || index >= kickLibrary.getNumKicks())
+        return;
+
+    // Deleting the playing kick: its model key takes over with the same sound.
+    if (index == activeKick)
+    {
+        captureActiveKick();
+        auto settings = *activeKickSettings();
+        scratchModel = settings.model;
+        auto& scratch = scratchKicks[static_cast<size_t> (scratchModel)];
+        const auto slotLayers = scratch.layers;
+        const auto slotNames = scratch.layerNames;
+        const auto slotFiles = scratch.layerFiles;
+        scratch.values = settings.values;
+        if (modelHasSlot (scratchModel))
+        {
+            // The model key's layered sample is shared by every instance: it stays.
+            scratch.layers = slotLayers;
+            scratch.layerNames = slotNames;
+            scratch.layerFiles = slotFiles;
+        }
+        else
+        {
+            scratch.layers = settings.layers;
+            scratch.layerNames = settings.layerNames;
+            scratch.layerFiles = settings.layerFiles;
+        }
+        activeKick = kScratchKick;
+    }
+    else if (activeKick > index)
+    {
+        --activeKick;
+    }
+
+    kickLibrary.remove (index);
+    publishActiveKick();
 }
 
 bool FavKicksProcessor::modelHasSlot (int modelIndex)
@@ -948,9 +1107,103 @@ bool FavKicksProcessor::modelHasSlot (int modelIndex)
     return ParamIds::blendParamForModel (modelIndex) != nullptr;
 }
 
+bool FavKicksProcessor::loadKickLayer (int layer, const juce::File& file)
+{
+    if (layer < 0 || layer >= KickSettings::kNumLayers)
+        return false;
+
+    captureActiveKick();
+    auto* kick = activeKickSettings();
+    const bool isSample = kick->model == static_cast<int> (KickModelId::Sample);
+    if (! isSample && (layer != 0 || ! modelHasSlot (kick->model)))
+        return false;
+
+    auto sample = readSampleFile (file);
+    if (sample == nullptr)
+        return false;
+
+    // A synth model key's layered sample is kept for every instance.
+    if (activeKick == kScratchKick && ! isSample)
+        storeSlotFile (kick->model, file);
+
+    const auto index = static_cast<size_t> (layer);
+    kick->layers[index] = std::move (sample);
+    kick->layerNames[index] = file.getFileName();
+    kick->layerFiles[index] = file;
+    publishActiveKick();
+    return true;
+}
+
+void FavKicksProcessor::clearKickLayer (int layer)
+{
+    if (layer < 0 || layer >= KickSettings::kNumLayers)
+        return;
+
+    auto* kick = activeKickSettings();
+    const auto index = static_cast<size_t> (layer);
+    kick->layers[index] = nullptr;
+    kick->layerNames[index].clear();
+    kick->layerFiles[index] = juce::File();
+
+    if (activeKick == kScratchKick && kick->model != static_cast<int> (KickModelId::Sample))
+        if (const auto slotFile = findSlotFile (kick->model); slotFile.existsAsFile())
+            slotFile.deleteFile();
+
+    publishActiveKick();
+}
+
+bool FavKicksProcessor::hasKickLayer (int layer) const
+{
+    return layer >= 0 && layer < KickSettings::kNumLayers && activeKickSettings()->layers[static_cast<size_t> (layer)] != nullptr;
+}
+
+juce::String FavKicksProcessor::getKickLayerName (int layer) const
+{
+    if (layer < 0 || layer >= KickSettings::kNumLayers)
+        return {};
+    return activeKickSettings()->layerNames[static_cast<size_t> (layer)];
+}
+
+bool FavKicksProcessor::hasKickLayerOf (int model, int savedIndex, int layer) const
+{
+    const auto* kick = findKick (model, savedIndex);
+    return kick != nullptr && layer >= 0 && layer < KickSettings::kNumLayers && kick->layers[static_cast<size_t> (layer)] != nullptr;
+}
+
+juce::String FavKicksProcessor::getKickLayerNameOf (int model, int savedIndex, int layer) const
+{
+    const auto* kick = findKick (model, savedIndex);
+    return (kick != nullptr && layer >= 0 && layer < KickSettings::kNumLayers) ? kick->layerNames[static_cast<size_t> (layer)] : juce::String();
+}
+
+void FavKicksProcessor::retainSample (const std::shared_ptr<const KickSample>& sample)
+{
+    if (sample != nullptr && std::find (retainedSamples.begin(), retainedSamples.end(), sample) == retainedSamples.end())
+        retainedSamples.push_back (sample);
+}
+
+void FavKicksProcessor::publishActiveKick()
+{
+    const auto* kick = activeKickSettings();
+    auto layerA = kick->layers[0];
+    auto layerB = kick->layers[1];
+    retainSample (layerA);
+    retainSample (layerB);
+
+    {
+        const juce::SpinLock::ScopedLockType lock (sampleLock);
+        currentLayerA = std::move (layerA);
+        currentLayerB = std::move (layerB);
+    }
+
+    publishNoteLocks();   // Notes playing a kick follow its new samples and settings
+}
+
+// --- Model key slots (the layered sample of each synth model, shared by every instance)
+
 juce::File FavKicksProcessor::getSlotFolder()
 {
-    return SampleTabs::getAppDataFolder().getChildFile ("Slots");
+    return KickLibrary::getAppDataFolder().getChildFile ("Slots");
 }
 
 juce::String FavKicksProcessor::getSlotKey (int modelIndex)
@@ -959,7 +1212,7 @@ juce::String FavKicksProcessor::getSlotKey (int modelIndex)
     return juce::String (getKickModelSpec (modelIndex).name).retainCharacters ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
 }
 
-juce::File FavKicksProcessor::findSlotFile (int modelIndex) const
+juce::File FavKicksProcessor::findSlotFile (int modelIndex)
 {
     // A slot file is stored as "<key>__<original file name>".
     const auto prefix = getSlotKey (modelIndex) + "__";
@@ -980,127 +1233,253 @@ void FavKicksProcessor::loadSlotsFromDisk()
         if (! file.existsAsFile())
             continue;
 
-        std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
-        if (reader == nullptr)
-            continue;
-
-        if (auto sample = readMonoSample (*reader))
+        if (auto sample = readSampleFile (file))
         {
-            publishSlot (model, sample);
-            modelSlotNames[static_cast<size_t> (model)] = file.getFileName().fromFirstOccurrenceOf ("__", false, false);
+            auto& kick = scratchKicks[static_cast<size_t> (model)];
+            kick.layers[0] = sample;
+            kick.layerNames[0] = file.getFileName().fromFirstOccurrenceOf ("__", false, false);
+            kick.layerFiles[0] = file;
         }
     }
 }
 
-void FavKicksProcessor::publishSlot (int modelIndex, std::shared_ptr<const KickSample> sample)
+bool FavKicksProcessor::storeSlotFile (int modelIndex, const juce::File& file)
 {
-    if (sample != nullptr)
-        retainedSamples.push_back (sample);
-
-    const juce::SpinLock::ScopedLockType lock (sampleLock);
-    modelSlots[static_cast<size_t> (modelIndex)] = std::move (sample);
-}
-
-bool FavKicksProcessor::loadModelSlot (int modelIndex, const juce::File& file)
-{
-    if (! modelHasSlot (modelIndex))
-        return false;
-
-    std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (file));
-    if (reader == nullptr)
-        return false;
-
-    auto sample = readMonoSample (*reader);
-    if (sample == nullptr)
-        return false;
-
     // Keep a copy on disk, replacing the previous one of this model.
     const auto folder = getSlotFolder();
     folder.createDirectory();
+    const auto copy = folder.getChildFile (getSlotKey (modelIndex) + "__" + file.getFileName());
+    if (copy == file)
+        return true;
+
     if (const auto previous = findSlotFile (modelIndex); previous.existsAsFile())
         previous.deleteFile();
 
-    const auto copy = folder.getChildFile (getSlotKey (modelIndex) + "__" + file.getFileName());
     if (! file.copyFileTo (copy))
     {
         DBG ("FavKicks: could not copy the slot sample to " + copy.getFullPathName());
+        return false;
     }
-
-    publishSlot (modelIndex, sample);
-    modelSlotNames[static_cast<size_t> (modelIndex)] = file.getFileName();
     return true;
 }
 
-void FavKicksProcessor::clearModelSlot (int modelIndex)
+// --- Patterns
+
+PatternData FavKicksProcessor::capturePattern()
 {
-    if (! modelHasSlot (modelIndex))
+    PatternData data;
+    data.steps = stepPattern.load();
+    data.length = getSequenceLength();
+    data.shuffle = seqShuffleParam->load();
+    data.noteLockMode = noteLocksParam->load() > 0.5f;
+    data.noteLocks = noteLocks;
+    data.stepLocks = stepLocks;
+
+    const juce::SpinLock::ScopedLockType lock (automation.getLock());
+    data.automation = automation.toValueTree();
+    return data;
+}
+
+void FavKicksProcessor::applyPattern (const PatternData& data)
+{
+    applyingPattern.store (true);
+
+    stepPattern.store (data.steps);
+    lastSequenceLength = data.length;   // The pattern's automation already fits its length
+    setParameterValue (parameters, ParamIds::seqLength, static_cast<float> (data.length));
+    setParameterValue (parameters, ParamIds::seqShuffle, data.shuffle);
+    setParameterValue (parameters, ParamIds::noteLocks, data.noteLockMode ? 1.0f : 0.0f);
+
+    noteLocks = data.noteLocks;
+    stepLocks = data.stepLocks;
+    publishNoteLocks();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (automation.getLock());
+        automation.loadFrom (data.automation);
+        for (int i = 0; i < NoteLocks::numParams; ++i)
+            automationExists[static_cast<size_t> (i)].store (automation.hasAny (i));
+    }
+
+    applyingPattern.store (false);
+}
+
+void FavKicksProcessor::switchToPattern (int index)
+{
+    if (index < 0 || index >= patternLibrary.getNumPatterns())
+        index = kScratchPattern;
+
+    // The outgoing pattern keeps its edits (still pending for a saved one).
+    const auto outgoing = capturePattern();
+    if (activePattern == kScratchPattern)
+        scratchPattern = outgoing;
+    else
+        patternLibrary.setCurrent (activePattern, outgoing, isPatternModified (activePattern));
+
+    activePattern = index;
+    queuedPattern = kNoPattern;
+    activePatternStartsModified = index >= 0 && patternLibrary.isModified (index);
+    applyPattern (index == kScratchPattern ? scratchPattern : *patternLibrary.getCurrent (index));
+    cleanRevision = patternRevision.load();
+}
+
+void FavKicksProcessor::markPatternEdited()
+{
+    patternRevision.fetch_add (1);
+}
+
+void FavKicksProcessor::checkQueuedPattern()
+{
+    if (queuedPattern == kNoPattern)
         return;
 
-    if (const auto file = findSlotFile (modelIndex); file.existsAsFile())
-        file.deleteFile();
-
-    publishSlot (modelIndex, nullptr);
-    modelSlotNames[static_cast<size_t> (modelIndex)].clear();
-}
-
-bool FavKicksProcessor::isModelSlotLoaded (int modelIndex) const
-{
-    return modelHasSlot (modelIndex) && modelSlotNames[static_cast<size_t> (modelIndex)].isNotEmpty();
-}
-
-juce::String FavKicksProcessor::getModelSlotName (int modelIndex) const
-{
-    return modelHasSlot (modelIndex) ? modelSlotNames[static_cast<size_t> (modelIndex)] : juce::String();
-}
-
-void FavKicksProcessor::timerCallback()
-{
-    // Release samples that nobody uses any more: only this list still holds them,
-    // and they are no longer current, so the audio thread cannot pick them up again.
-    // Keep the active tab's blend in the tab (saved tabs write it to disk).
-    sampleTabs.setBlend (sampleBlendParam->load());
-
-    std::shared_ptr<const KickSample> current;
-    std::shared_ptr<const KickSample> currentB;
-    std::array<std::shared_ptr<const KickSample>, kNumModels> slots;
+    const double position = playheadPosition.load();
+    if (position < 0.0)
     {
-        const juce::SpinLock::ScopedLockType lock (sampleLock);
-        current = currentSampleA;
-        currentB = currentSampleB;
-        slots = modelSlots;
+        // Stopped meanwhile: right away, from the start
+        switchToPattern (queuedPattern);
+        pendingSeek.store (0.0);
+        return;
     }
 
-    const auto isInUse = [&] (const std::shared_ptr<const KickSample>& s)
-    {
-        return s == current || s == currentB || std::find (slots.begin(), slots.end(), s) != slots.end();
-    };
+    // On the last step of the loop (past any shuffle), the next pattern takes over.
+    const int length = juce::jmax (1, getSequenceLength());
+    double local = std::fmod (position, static_cast<double> (length));
+    if (local < 0.0)
+        local += static_cast<double> (length);
+    if (local < static_cast<double> (length) - kSwitchWindow)
+        return;
 
-    syncAutomationLength();
-
-    // Note locks: write pending tab edits, release copies the audio thread no longer holds.
-    flushTabLocks();
-    std::shared_ptr<const PublishedLocks> currentSessionLocks;
-    std::shared_ptr<const PublishedLocks> currentTabLocks;
-    std::shared_ptr<const PublishedLocks> currentStepLocks;
-    {
-        const juce::SpinLock::ScopedLockType lock (noteLockLock);
-        currentSessionLocks = publishedSessionLocks;
-        currentTabLocks = publishedTabLocks;
-        currentStepLocks = publishedStepLocks;
-    }
-    retainedNoteLocks.erase (std::remove_if (retainedNoteLocks.begin(), retainedNoteLocks.end(),
-                                             [&] (const auto& l)
-                                             {
-                                                 return l != currentSessionLocks && l != currentTabLocks
-                                                     && l != currentStepLocks && l.use_count() == 1;
-                                             }),
-                             retainedNoteLocks.end());
-
-    // use_count() == 1 also counts our local copies, so in-use samples are checked first.
-    retainedSamples.erase (std::remove_if (retainedSamples.begin(), retainedSamples.end(),
-                                           [&] (const auto& s) { return ! isInUse (s) && s.use_count() == 1; }),
-                           retainedSamples.end());
+    pendingOriginLoop.store (length);
+    switchToPattern (queuedPattern);
 }
+
+int FavKicksProcessor::getNumSavedPatterns() const
+{
+    return patternLibrary.getNumPatterns();
+}
+
+juce::String FavKicksProcessor::getSavedPatternName (int index) const
+{
+    return patternLibrary.getName (index);
+}
+
+bool FavKicksProcessor::isPatternModified (int index) const
+{
+    if (index == kScratchPattern)
+        return false;
+    if (index == activePattern)
+        return activePatternStartsModified || patternRevision.load() != cleanRevision;
+    return patternLibrary.isModified (index);
+}
+
+int FavKicksProcessor::getActivePattern() const
+{
+    return activePattern;
+}
+
+int FavKicksProcessor::getQueuedPattern() const
+{
+    return queuedPattern;
+}
+
+void FavKicksProcessor::selectPattern (int index)
+{
+    if (index != kScratchPattern && (index < 0 || index >= patternLibrary.getNumPatterns()))
+        return;
+
+    if (index == activePattern)
+    {
+        queuedPattern = kNoPattern;   // Changed one's mind: stay on this one
+        return;
+    }
+
+    if (playheadPosition.load() < 0.0)
+    {
+        // Stopped: right away, from the start
+        switchToPattern (index);
+        pendingSeek.store (0.0);
+        return;
+    }
+
+    queuedPattern = index;
+}
+
+int FavKicksProcessor::savePatternAs (const juce::String& name)
+{
+    const auto data = capturePattern();
+    const int index = patternLibrary.add (name, data);
+    if (index < 0)
+        return -1;
+
+    // The edits went into the new pattern: the one it came from keeps its saved state.
+    if (activePattern == kScratchPattern)
+        scratchPattern = data;
+    else
+        patternLibrary.revert (activePattern);
+
+    activePattern = index;
+    activePatternStartsModified = false;
+    cleanRevision = patternRevision.load();
+    return index;
+}
+
+bool FavKicksProcessor::saveActivePattern()
+{
+    if (activePattern < 0)
+        return false;
+
+    const bool saved = patternLibrary.save (activePattern, capturePattern());
+    if (saved)
+    {
+        activePatternStartsModified = false;
+        cleanRevision = patternRevision.load();
+    }
+    return saved;
+}
+
+void FavKicksProcessor::revertActivePattern()
+{
+    if (activePattern < 0)
+        return;
+
+    patternLibrary.revert (activePattern);
+    applyPattern (*patternLibrary.getSaved (activePattern));
+    activePatternStartsModified = false;
+    cleanRevision = patternRevision.load();
+}
+
+void FavKicksProcessor::renameSavedPattern (int index, const juce::String& newName)
+{
+    patternLibrary.rename (index, newName);
+}
+
+void FavKicksProcessor::deleteSavedPattern (int index)
+{
+    if (index < 0 || index >= patternLibrary.getNumPatterns())
+        return;
+
+    if (queuedPattern == index)
+        queuedPattern = kNoPattern;
+    else if (queuedPattern > index)
+        --queuedPattern;
+
+    // Deleting the playing pattern: PATTERN takes over with the same content.
+    if (activePattern == index)
+    {
+        scratchPattern = capturePattern();
+        activePattern = kScratchPattern;
+        activePatternStartsModified = false;
+    }
+    else if (activePattern > index)
+    {
+        --activePattern;
+    }
+
+    patternLibrary.remove (index);
+}
+
+// --- Note locks
 
 bool FavKicksProcessor::isNoteLockModeOn() const
 {
@@ -1117,30 +1496,14 @@ int FavKicksProcessor::getNoteOnCount() const
     return noteOnCount.load();
 }
 
-bool FavKicksProcessor::locksFollowTab() const
-{
-    const int model = juce::roundToInt (modelParam->load());
-    return model == static_cast<int> (KickModelId::Sample) && sampleTabs.getActive() != SampleTabs::kScratch;
-}
-
-NoteLocks& FavKicksProcessor::editableLocks()
-{
-    return locksFollowTab() ? tabLocks : sessionLocks;
-}
-
-const NoteLocks& FavKicksProcessor::editableLocks() const
-{
-    return locksFollowTab() ? tabLocks : sessionLocks;
-}
-
 NoteLocks& FavKicksProcessor::locksForKey (int key)
 {
-    return key >= kStepKeyBase ? stepLocks : editableLocks();
+    return key >= kStepKeyBase ? stepLocks : noteLocks;
 }
 
 const NoteLocks& FavKicksProcessor::locksForKey (int key) const
 {
-    return key >= kStepKeyBase ? stepLocks : editableLocks();
+    return key >= kStepKeyBase ? stepLocks : noteLocks;
 }
 
 int FavKicksProcessor::lockIndex (int key)
@@ -1189,27 +1552,27 @@ int FavKicksProcessor::countNoteLocks (int key) const
 
 void FavKicksProcessor::markLocksEdited()
 {
-    if (locksFollowTab())
-        tabLocksDirty = true;   // Written to disk by the timer, not on every knob move
-
     publishNoteLocks();
+    markPatternEdited();
 }
 
 void FavKicksProcessor::publishNoteLocks()
 {
-    const bool tabActive = sampleTabs.getActive() != SampleTabs::kScratch;
-
-    auto session = makePublished (sessionLocks);
-    auto tab = tabActive ? makePublished (tabLocks) : nullptr;
+    auto notes = makePublished (noteLocks);
     auto steps = makePublished (stepLocks);
-    retainedNoteLocks.push_back (session);
+    retainedNoteLocks.push_back (notes);
     retainedNoteLocks.push_back (steps);
-    if (tab != nullptr)
-        retainedNoteLocks.push_back (tab);
+
+    // Samples of the kicks the locks play stay alive while a voice may hold them.
+    for (const auto* table : { notes.get(), steps.get() })
+        for (const auto& source : table->sources)
+        {
+            retainSample (source.layerA);
+            retainSample (source.layerB);
+        }
 
     const juce::SpinLock::ScopedLockType lock (noteLockLock);
-    publishedSessionLocks = std::move (session);
-    publishedTabLocks = std::move (tab);
+    publishedNoteLocks = std::move (notes);
     publishedStepLocks = std::move (steps);
 }
 
@@ -1217,43 +1580,48 @@ std::shared_ptr<const FavKicksProcessor::PublishedLocks> FavKicksProcessor::make
 {
     auto published = std::make_shared<PublishedLocks>();
     published->locks = locks;
+    const auto live = readLiveKick();   // The playing kick, as it sounds now
 
     for (int note = 0; note < NoteLocks::kNumNotes; ++note)
     {
         if (! locks.hasSource (note))
             continue;
 
-        auto& source = published->sources[static_cast<size_t> (note)];
-        source.model = locks.getSourceModel (note);
-        if (source.model == static_cast<int> (KickModelId::Sample))
+        // A saved kick (by id), or a model key. A deleted kick falls back to the base sound.
+        const KickSettings* kick = nullptr;
+        const auto kickId = locks.getSourceTabId (note);
+        if (kickId.isNotEmpty())
         {
-            // A deleted tab falls back to the base sound's source.
-            const auto tabId = locks.getSourceTabId (note);
-            const int tab = tabId.isEmpty() ? SampleTabs::kScratch : sampleTabs.findSavedById (tabId);
-            if (tabId.isNotEmpty() && tab < 0)
-            {
-                source.model = -1;
+            const int index = kickLibrary.findById (kickId);
+            if (index < 0)
                 continue;
-            }
-            source.sampleA = sampleTabs.getLayerOf (tab, 0);
-            source.sampleB = sampleTabs.getLayerOf (tab, 1);
+            kick = (index == activeKick) ? &live : kickLibrary.getCurrent (index);
         }
+        else
+        {
+            const int model = juce::jlimit (0, getNumKickModels() - 1, locks.getSourceModel (note));
+            kick = (activeKick == kScratchKick && model == scratchModel) ? &live : &scratchKicks[static_cast<size_t> (model)];
+        }
+
+        if (kick == nullptr)
+            continue;
+
+        auto& source = published->sources[static_cast<size_t> (note)];
+        source.model = kick->model;
+        source.layerA = kick->layers[0];
+        source.layerB = kick->layers[1];
+        std::copy_n (kick->values.begin(), NoteLocks::numParams, source.values.begin());
+        source.loopSync = kick->values[KickParams::loopSync] > 0.5f;
     }
 
     return published;
 }
 
-void FavKicksProcessor::setNoteSource (int key, int model, int tabIndex)
+void FavKicksProcessor::setNoteSource (int key, int model, int savedIndex)
 {
-    auto& locks = locksForKey (key);
-    const int index = lockIndex (key);
-    const bool isSample = model == static_cast<int> (KickModelId::Sample);
-    locks.setSource (index, model, isSample ? sampleTabs.getSavedId (tabIndex) : juce::String());
-
-    // The tab's own A/B blend goes with it.
-    if (isSample)
-        locks.set (index, NoteLocks::sampleBlend, sampleTabs.getBlendOf (tabIndex));
-
+    const auto* kick = savedIndex >= 0 ? kickLibrary.getCurrent (savedIndex) : nullptr;
+    locksForKey (key).setSource (lockIndex (key), kick != nullptr ? kick->model : model,
+                                 kick != nullptr ? kickLibrary.getId (savedIndex) : juce::String());
     markLocksEdited();
 }
 
@@ -1265,40 +1633,85 @@ void FavKicksProcessor::clearNoteSource (int key)
 
 int FavKicksProcessor::getNoteSourceModel (int key) const
 {
-    return locksForKey (key).getSourceModel (lockIndex (key));
+    const auto& locks = locksForKey (key);
+    const int index = lockIndex (key);
+    if (! locks.hasSource (index))
+        return -1;
+
+    const auto kickId = locks.getSourceTabId (index);
+    if (kickId.isNotEmpty())
+        return getSavedKickModel (kickLibrary.findById (kickId));
+    return locks.getSourceModel (index);
 }
 
-int FavKicksProcessor::getNoteSourceTab (int key) const
+int FavKicksProcessor::getNoteSourceKick (int key) const
 {
-    const auto tabId = locksForKey (key).getSourceTabId (lockIndex (key));
-    return tabId.isEmpty() ? SampleTabs::kScratch : sampleTabs.findSavedById (tabId);
+    const auto kickId = locksForKey (key).getSourceTabId (lockIndex (key));
+    return kickId.isEmpty() ? kScratchKick : kickLibrary.findById (kickId);
 }
 
-bool FavKicksProcessor::hasTabLayer (int tabIndex, int layer) const
+// --- Housekeeping
+
+void FavKicksProcessor::timerCallback()
 {
-    return sampleTabs.getLayerOf (tabIndex, layer) != nullptr;
+    checkQueuedPattern();
+    if (automationRecorded.exchange (false))
+        markPatternEdited();
+
+    if (--housekeepingCountdown <= 0)
+    {
+        housekeepingCountdown = kHousekeepingTicks;
+        housekeeping();
+    }
 }
 
-juce::String FavKicksProcessor::getTabLayerName (int tabIndex, int layer) const
+void FavKicksProcessor::housekeeping()
 {
-    return sampleTabs.getLayerNameOf (tabIndex, layer);
+    syncAutomationLength();
+
+    // Notes playing the active kick follow its knobs.
+    captureActiveKick();
+    if (activeKickSettings()->values != lastCapturedValues)
+    {
+        lastCapturedValues = activeKickSettings()->values;
+        publishNoteLocks();
+    }
+
+    // Release what nobody uses any more: only these lists still hold it, and it is no
+    // longer published, so the audio thread cannot pick it up again.
+    std::shared_ptr<const KickSample> currentA;
+    std::shared_ptr<const KickSample> currentB;
+    {
+        const juce::SpinLock::ScopedLockType lock (sampleLock);
+        currentA = currentLayerA;
+        currentB = currentLayerB;
+    }
+
+    std::shared_ptr<const PublishedLocks> currentNotes;
+    std::shared_ptr<const PublishedLocks> currentSteps;
+    {
+        const juce::SpinLock::ScopedLockType lock (noteLockLock);
+        currentNotes = publishedNoteLocks;
+        currentSteps = publishedStepLocks;
+    }
+    retainedNoteLocks.erase (std::remove_if (retainedNoteLocks.begin(), retainedNoteLocks.end(),
+                                             [&] (const auto& l) { return l != currentNotes && l != currentSteps && l.use_count() == 1; }),
+                             retainedNoteLocks.end());
+
+    // use_count() == 1 also counts our local copies, so the current samples are checked first.
+    retainedSamples.erase (std::remove_if (retainedSamples.begin(), retainedSamples.end(),
+                                           [&] (const auto& s) { return s != currentA && s != currentB && s.use_count() == 1; }),
+                           retainedSamples.end());
 }
 
-void FavKicksProcessor::flushTabLocks()
+void FavKicksProcessor::parameterChanged (const juce::String& parameterID, float)
 {
-    if (! tabLocksDirty)
-        return;
-
-    tabLocksDirty = false;
-    if (sampleTabs.getActive() != SampleTabs::kScratch)
-        sampleTabs.setLocks (tabLocks.toValueTree());
-}
-
-void FavKicksProcessor::loadTabLocks()
-{
-    tabLocks = NoteLocks::fromValueTree (sampleTabs.getLocks());
-    tabLocksDirty = false;
-    publishNoteLocks();
+    // The BPM parameter is never written by the plugin while following the host,
+    // so any change comes from the user (or host automation): stop following.
+    if (parameterID == ParamIds::bpm)
+        bpmFollowsHost.store (false);
+    else if (! applyingPattern.load())
+        markPatternEdited();   // Length, shuffle or P-LOCK of the pattern
 }
 
 juce::AudioProcessorValueTreeState& FavKicksProcessor::getValueTreeState()
@@ -1364,16 +1777,206 @@ void FavKicksProcessor::changeProgramName (int, const juce::String&)
 {
 }
 
+// --- Session state
+
+void FavKicksProcessor::writeKicksState (juce::ValueTree& state)
+{
+    captureActiveKick();
+
+    juce::ValueTree kicks (kKicksType);
+    kicks.setProperty (kActiveProperty, kickLibrary.getId (activeKick), nullptr);
+    kicks.setProperty (kScratchModelProperty, scratchModel, nullptr);
+
+    // Model keys, and the pending edits of saved kicks
+    for (const auto& scratch : scratchKicks)
+        kicks.appendChild (scratch.toValueTree (kScratchType), nullptr);
+
+    for (int i = 0; i < kickLibrary.getNumKicks(); ++i)
+    {
+        if (! kickLibrary.isModified (i))
+            continue;
+
+        auto edit = kickLibrary.getCurrent (i)->toValueTree (kEditType);
+        edit.setProperty (kIdProperty, kickLibrary.getId (i), nullptr);
+        kicks.appendChild (edit, nullptr);
+    }
+
+    state.appendChild (kicks, nullptr);
+}
+
+void FavKicksProcessor::loadLayerFromPath (KickSettings& settings, int layer, const juce::String& path, const KickSettings* saved)
+{
+    const auto index = static_cast<size_t> (layer);
+    settings.layers[index] = nullptr;
+    settings.layerNames[index].clear();
+    settings.layerFiles[index] = juce::File();
+    if (path.isEmpty())
+        return;
+
+    // The saved kick's own layer, or a file loaded since
+    if (saved != nullptr && saved->layers[index] != nullptr && saved->layerFiles[index].getFullPathName() == path)
+    {
+        settings.layers[index] = saved->layers[index];
+        settings.layerNames[index] = saved->layerNames[index];
+        settings.layerFiles[index] = saved->layerFiles[index];
+        return;
+    }
+
+    const juce::File file (path);
+    if (! file.existsAsFile())
+        return;
+
+    if (auto sample = readSampleFile (file))
+    {
+        settings.layers[index] = sample;
+        settings.layerNames[index] = file.getFileName();
+        settings.layerFiles[index] = file;
+    }
+}
+
+void FavKicksProcessor::readKicksState (const juce::ValueTree& kicks, const juce::ValueTree& state)
+{
+    // Model keys start from the defaults; synth ones keep their shared layered sample.
+    for (size_t m = 0; m < kNumModels; ++m)
+    {
+        auto& scratch = scratchKicks[m];
+        const auto layers = scratch.layers;
+        const auto names = scratch.layerNames;
+        const auto files = scratch.layerFiles;
+        scratch = defaultKick;
+        scratch.model = static_cast<int> (m);
+        if (modelHasSlot (static_cast<int> (m)))
+        {
+            scratch.layers = layers;
+            scratch.layerNames = names;
+            scratch.layerFiles = files;
+        }
+    }
+
+    for (int i = 0; i < kickLibrary.getNumKicks(); ++i)
+        kickLibrary.revert (i);
+
+    const int model = juce::jlimit (0, getNumKickModels() - 1, juce::roundToInt (modelParam->load()));
+    const auto sampleModel = static_cast<size_t> (KickModelId::Sample);
+
+    if (kicks.isValid())
+    {
+        for (const auto& child : kicks)
+        {
+            if (child.hasType (kScratchType))
+            {
+                const int m = juce::jlimit (0, getNumKickModels() - 1, static_cast<int> (child.getProperty (kModelProperty, 0)));
+                auto& scratch = scratchKicks[static_cast<size_t> (m)];
+                scratch.loadValuesFrom (child);
+                scratch.model = m;
+                if (! modelHasSlot (m))
+                    for (int layer = 0; layer < KickSettings::kNumLayers; ++layer)
+                        loadLayerFromPath (scratch, layer, child.getProperty (kLayerPathProperties[layer]).toString(), nullptr);
+            }
+            else if (child.hasType (kEditType))
+            {
+                const int index = kickLibrary.findById (child.getProperty (kIdProperty).toString());
+                auto* current = kickLibrary.getCurrent (index);
+                if (current == nullptr)
+                    continue;
+
+                current->loadValuesFrom (child);
+                for (int layer = 0; layer < KickSettings::kNumLayers; ++layer)
+                    loadLayerFromPath (*current, layer, child.getProperty (kLayerPathProperties[layer]).toString(), kickLibrary.getSaved (index));
+            }
+        }
+
+        activeKick = kickLibrary.findById (kicks.getProperty (kActiveProperty).toString());
+    }
+    else
+    {
+        // A session from before kicks: the SAMPLE tab's files, and the selected saved tab
+        auto& sampleKick = scratchKicks[sampleModel];
+        loadLayerFromPath (sampleKick, 0, state.getProperty (kSamplePathProperty).toString(), nullptr);
+        loadLayerFromPath (sampleKick, 1, state.getProperty (kSamplePathBProperty).toString(), nullptr);
+
+        const int tab = kickLibrary.findById (state.getProperty (kActiveTabProperty).toString());
+        activeKick = (model == static_cast<int> (KickModelId::Sample)) ? tab : kScratchKick;
+    }
+
+    if (activeKick < 0)
+        activeKick = kScratchKick;
+
+    // The parameters hold the playing kick as it was.
+    scratchModel = model;
+    captureActiveKick();
+    lastCapturedValues = activeKickSettings()->values;
+    publishActiveKick();
+}
+
+void FavKicksProcessor::writePatternsState (juce::ValueTree& state)
+{
+    juce::ValueTree patterns (kPatternsType);
+    patterns.setProperty (kActiveProperty, patternLibrary.getId (activePattern), nullptr);
+    patterns.setProperty (kActiveModifiedProperty, isPatternModified (activePattern), nullptr);
+
+    // The playing pattern is the session's sequence; the others are kept here.
+    if (activePattern != kScratchPattern)
+        patterns.appendChild (scratchPattern.toValueTree (kScratchType), nullptr);
+
+    for (int i = 0; i < patternLibrary.getNumPatterns(); ++i)
+    {
+        if (i == activePattern || ! patternLibrary.isModified (i))
+            continue;
+
+        auto edit = patternLibrary.getCurrent (i)->toValueTree (kEditType);
+        edit.setProperty (kIdProperty, patternLibrary.getId (i), nullptr);
+        patterns.appendChild (edit, nullptr);
+    }
+
+    state.appendChild (patterns, nullptr);
+}
+
+void FavKicksProcessor::readPatternsState (const juce::ValueTree& patterns)
+{
+    for (int i = 0; i < patternLibrary.getNumPatterns(); ++i)
+        patternLibrary.revert (i);
+
+    scratchPattern = PatternData();
+    activePattern = kScratchPattern;
+    queuedPattern = kNoPattern;
+    activePatternStartsModified = false;
+
+    if (patterns.isValid())
+    {
+        for (const auto& child : patterns)
+        {
+            if (child.hasType (kScratchType))
+            {
+                scratchPattern = PatternData::fromValueTree (child);
+            }
+            else if (child.hasType (kEditType))
+            {
+                const int index = patternLibrary.findById (child.getProperty (kIdProperty).toString());
+                if (index >= 0)
+                    patternLibrary.setCurrent (index, PatternData::fromValueTree (child), true);
+            }
+        }
+
+        const int active = patternLibrary.findById (patterns.getProperty (kActiveProperty).toString());
+        if (active >= 0)
+        {
+            activePattern = active;
+            activePatternStartsModified = static_cast<bool> (patterns.getProperty (kActiveModifiedProperty, false));
+        }
+    }
+
+    cleanRevision = patternRevision.load();
+}
+
 void FavKicksProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
-    state.setProperty (kSamplePathProperty, sampleTabs.getScratchFile (0).getFullPathName(), nullptr);
-    state.setProperty (kSamplePathBProperty, sampleTabs.getScratchFile (1).getFullPathName(), nullptr);
-    state.setProperty (kActiveTabProperty, sampleTabs.getSavedId (sampleTabs.getActive()), nullptr);
     state.setProperty (kBpmFollowsHostProperty, bpmFollowsHost.load(), nullptr);
-    state.appendChild (sessionLocks.toValueTree(), nullptr);   // Saved tabs keep their own locks on disk
+    writeKicksState (state);
 
-    // Step sequencer: pattern and step locks
+    // The playing pattern: P-LOCK note locks, then steps, step locks and automation
+    state.appendChild (noteLocks.toValueTree(), nullptr);
     juce::ValueTree sequence (kSequenceType);
     sequence.setProperty (kPatternProperty, static_cast<juce::int64> (stepPattern.load()), nullptr);
     sequence.appendChild (stepLocks.toValueTree(), nullptr);
@@ -1382,6 +1985,7 @@ void FavKicksProcessor::getStateInformation (juce::MemoryBlock& destData)
         sequence.appendChild (automation.toValueTree(), nullptr);
     }
     state.appendChild (sequence, nullptr);
+    writePatternsState (state);
 
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -1395,13 +1999,28 @@ void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     auto state = juce::ValueTree::fromXml (*xml);
 
-    // Session note locks travel with the state but are not parameters.
-    const auto locksTree = state.getChildWithName (NoteLocks::treeType);
-    sessionLocks = NoteLocks::fromValueTree (locksTree);
-    if (locksTree.isValid())
-        state.removeChild (locksTree, nullptr);
+    // Kicks, patterns, locks and the sequence travel with the state but are not parameters.
+    const auto takeChild = [&state] (const juce::Identifier& type)
+    {
+        auto child = state.getChildWithName (type);
+        if (child.isValid())
+            state.removeChild (child, nullptr);
+        return child;
+    };
 
-    const auto sequence = state.getChildWithName (kSequenceType);
+    const auto kicks = takeChild (kKicksType);
+    const auto patterns = takeChild (kPatternsType);
+    const auto locksTree = takeChild (NoteLocks::treeType);
+    const auto sequence = takeChild (kSequenceType);
+
+    applyingPattern.store (true);
+    parameters.replaceState (state);
+    applyingPattern.store (false);
+
+    // Restoring the BPM parameter looks like a manual change: put the saved choice back.
+    bpmFollowsHost.store (static_cast<bool> (state.getProperty (kBpmFollowsHostProperty, true)));
+
+    noteLocks = NoteLocks::fromValueTree (locksTree);
     stepPattern.store (static_cast<std::uint64_t> (static_cast<juce::int64> (sequence.getProperty (kPatternProperty, 0x1111))));
     stepLocks = NoteLocks::fromValueTree (sequence.getChildWithName (NoteLocks::treeType));
     {
@@ -1410,30 +2029,9 @@ void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
         for (int i = 0; i < NoteLocks::numParams; ++i)
             automationExists[static_cast<size_t> (i)].store (automation.hasAny (i));
     }
-    if (sequence.isValid())
-        state.removeChild (sequence, nullptr);
 
-    flushTabLocks();
-    parameters.replaceState (state);
-
-    // Restoring the BPM parameter looks like a manual change: put the saved choice back.
-    bpmFollowsHost.store (static_cast<bool> (state.getProperty (kBpmFollowsHostProperty, true)));
-
-    // Reload the SAMPLE tab's files, if they are still on disk, then the selected tab.
-    sampleTabs.setActive (SampleTabs::kScratch);
-
-    const char* const pathProperties[] = { kSamplePathProperty, kSamplePathBProperty };
-    for (int layer = 0; layer < SampleTabs::kNumLayers; ++layer)
-    {
-        const juce::String path = state.getProperty (pathProperties[layer]).toString();
-        const juce::File file (path);
-        if (path.isNotEmpty() && file.existsAsFile())
-            sampleTabs.loadLayer (layer, file);
-    }
-
-    sampleTabs.setActive (sampleTabs.findSavedById (state.getProperty (kActiveTabProperty).toString()));
-    publishActiveTab();
-    loadTabLocks();
+    readKicksState (kicks, state);   // Also publishes the note locks
+    readPatternsState (patterns);
     lastSequenceLength = getSequenceLength();   // The saved automation already fits the saved length
 }
 

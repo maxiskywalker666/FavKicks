@@ -12,7 +12,6 @@ namespace
 {
     // Fixed layout of the "Silver" panel (see the FavKicks design canvas, proposal A).
     constexpr int kWidth = 760;
-    constexpr int kHeight = 706;
     constexpr int kMargin = 24;
     constexpr int kHeaderHeight = 64;
     constexpr int kStripeHeight = 6;
@@ -40,17 +39,24 @@ namespace
     constexpr int kKnobLabelHeight = 16;
     constexpr int kKnobTextBoxHeight = 18;
     constexpr int kKnobTextBoxWidth = 84;
-    // Step sequencer panel at the bottom
-    constexpr int kSequencerY = 610;
-    constexpr int kSequencerHeight = 80;        // With one row of steps
+    // Sequencer module: a dark band across the bottom, separate from the kick above
+    constexpr int kSequencerY = 614;
+    constexpr int kSeqRowY = kSequencerY + 12;          // Transport row
+    constexpr int kSeqRowHeight = 36;
+    constexpr int kSeqTitleWidth = 96;
+    constexpr int kPatternKeysY = kSequencerY + 56;
+    constexpr int kPatternKeyHeight = ModelKeyButton::kLedGlow + ModelKeyButton::kLedSize + ModelKeyButton::kLedGap + 26;
+    constexpr int kPatternScrollBarGap = 3;
+    constexpr int kPatternScrollBarHeight = 8;
+    constexpr int kStepsY = kPatternKeysY + kPatternKeyHeight + kPatternScrollBarGap + kPatternScrollBarHeight + 8;
     constexpr int kStepRowHeight = 48;
     constexpr int kStepRowGap = 6;
     constexpr int kStepsPerRow = 16;
     constexpr int kStepGap = 4;
     constexpr int kStepGroupGap = 8;
+    constexpr int kHeight = kStepsY + kStepRowHeight + 14;   // With one row of steps
 
     constexpr int kKeyTrackSlot = -1;   // Marks the KEY TRACK toggle inside a group
-    constexpr int kNoteLockSlot = -2;   // Marks the P-LOCK toggle inside a group
 
     const char* const kAudioFileExtensions = "wav;aif;aiff;flac;mp3;ogg;m4a";
 
@@ -106,14 +112,14 @@ namespace
         const char* title;
         int row;
         int numSlots;
-        std::array<int, 7> slots;           // Knob indices, kKeyTrackSlot or kNoteLockSlot
+        std::array<int, 7> slots;           // Knob indices or kKeyTrackSlot
         GroupPreview preview;
         int previewFirstKnob;               // First knob the preview reads
     };
 
     const KnobGroup kKnobGroups[] =
     {
-        { "MACHINE",         0, 7, { 0, 1, 2, 3, 4, kKeyTrackSlot, kNoteLockSlot }, GroupPreview::none,           -1 },
+        { "MACHINE",         0, 6, { 0, 1, 2, 3, 4, kKeyTrackSlot },  GroupPreview::none,           -1 },
         { "LOOP",            0, 2, { 19, 20 },                        GroupPreview::none,           -1 },
         { "EXTRAS",          1, 2, { 5, 6 },                          GroupPreview::none,           -1 },
         { "AMP ENVELOPE",    1, 4, { 7, 8, 9, 10 },                   GroupPreview::envelopeScreen, kAmpEnvelopeFirstKnob },
@@ -163,6 +169,12 @@ namespace
     {
         &Theme::keyRed, &Theme::keyOrange, &Theme::keyYellow, &Theme::keyCream, &Theme::keyRed, &Theme::keyOrange
     };
+
+    // Saved kicks and patterns continue the pattern of the model keys.
+    const juce::Colour* const kUserKeyColours[] = { &Theme::keyYellow, &Theme::keyCream, &Theme::keyRed, &Theme::keyOrange };
+
+    constexpr int kPatternKeyWidth = 76;
+    constexpr int kSeqDarkRule = 3;   // Red stripe on top of the sequencer module
 }
 
 FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
@@ -193,8 +205,11 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
             turnOff (ParamIds::noteLocks);
     };
 
-    addAndMakeVisible (noteLockButton);
+    // P-LOCK sits in the sequencer: note locks belong to the pattern.
+    noteLockButton.getProperties().set (kCompactButtonProperty, true);
+    noteLockButton.setClickingTogglesState (true);
     noteLockButton.setTooltip ("P-Lock: each MIDI note plays its own variation. Play a note, then turn knobs to lock them for that note.");
+    addAndMakeVisible (noteLockButton);
     noteLockAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, ParamIds::noteLocks, noteLockButton);
     noteLockButton.onClick = [this, turnOff]
     {
@@ -202,7 +217,9 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
             turnOff (ParamIds::keyTracking);
         lockKey = -1;   // Start on the base sound until a note is played
         updateNoteLockEditing();
+        updateNoteLockButton();
     };
+    updateNoteLockButton();
 
     lockNoteButton.getProperties().set (kCompactButtonProperty, true);
     lockNoteButton.setTooltip ("Note being edited - click for options");
@@ -225,7 +242,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     // Reset sits in the MACHINE title strip: compact, dark on the panel
     resetButton.getProperties().set (kCompactButtonProperty, true);
-    resetButton.setTooltip ("Reset the knobs to the model's original settings");
+    resetButton.setTooltip ("Reset the kick's settings to the model's original sound");
     resetButton.onClick = [this] { resetToModelDefaults(); };
     addAndMakeVisible (resetButton);
 
@@ -341,7 +358,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     clearSlotButton.setColour (juce::TextButton::textColourOffId, Theme::wellText);
     clearSlotButton.onClick = [this]
     {
-        kickProcessor.clearModelSlot (getCurrentModel());
+        kickProcessor.clearKickLayer (0);
         updateWellForModel (getCurrentModel());
     };
     addChildComponent (clearSlotButton);
@@ -351,12 +368,40 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     sampleNameLabel.setJustificationType (juce::Justification::centredLeft);
     addChildComponent (sampleNameLabel);
 
-    // "+ save" key: saves the SAMPLE tab as a new tab
-    saveTabKey = std::make_unique<ModelKeyButton> ("+ Save", Theme::panel);
-    saveTabKey->setButtonText ("+ Save");
-    saveTabKey->setShowsLed (false);
-    saveTabKey->onClick = [this] { askNameAndSaveTab(); };
-    keysHolder.addChildComponent (*saveTabKey);
+    // "+ save" key: saves the playing kick as a new kick
+    saveKickKey = std::make_unique<ModelKeyButton> ("+ Save", Theme::panel);
+    saveKickKey->setButtonText ("+ Save");
+    saveKickKey->setShowsLed (false);
+    saveKickKey->setTooltip ("Save this kick (model, samples and settings) as a new kick");
+    saveKickKey->onClick = [this] { askNameAndSaveKick(); };
+    keysHolder.addChildComponent (*saveKickKey);
+
+    // Pattern row of the sequencer
+    scratchPatternKey = std::make_unique<ModelKeyButton> ("Pattern", Theme::keyCream);
+    scratchPatternKey->setButtonText ("Pattern");
+    scratchPatternKey->setTextHeight (17.0f);
+    scratchPatternKey->setTooltip ("Unsaved pattern. While playing, a pattern starts at the end of the loop");
+    scratchPatternKey->onClick = [this]
+    {
+        kickProcessor.selectPattern (FavKicksProcessor::kScratchPattern);
+        refreshPatternKeys();
+    };
+    scratchPatternKey->onPopupMenu = [this] { showPatternMenu (FavKicksProcessor::kScratchPattern); };
+    patternHolder.addAndMakeVisible (*scratchPatternKey);
+
+    savePatternKey = std::make_unique<ModelKeyButton> ("+ Save", Theme::headerSubText);
+    savePatternKey->setButtonText ("+ Save");
+    savePatternKey->setShowsLed (false);
+    savePatternKey->setTextHeight (17.0f);
+    savePatternKey->setTooltip ("Save the pattern (steps, locks and automation) as a new pattern");
+    savePatternKey->onClick = [this] { askNameAndSavePattern(); };
+    patternHolder.addAndMakeVisible (*savePatternKey);
+
+    patternViewport.setViewedComponent (&patternHolder, false);
+    patternViewport.setScrollBarsShown (false, true);
+    patternViewport.setScrollBarThickness (kPatternScrollBarHeight);
+    addAndMakeVisible (patternViewport);
+    rebuildPatternKeys();
 
     // Layer B of the SAMPLE tab and saved tabs
     loadLayerBButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -368,7 +413,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     layerBNameLabel.setColour (juce::Label::textColourId, Theme::wellText);
     addChildComponent (layerBNameLabel);
 
-    rebuildUserTabKeys();
+    rebuildKickKeys();
 
     for (size_t i = 0; i < knobs.size(); ++i)
         setUpKnob (knobs[i], kKnobInfos[i].paramId, kKnobInfos[i].title);
@@ -402,6 +447,15 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     hitButton.setTooltip ("Hit (H)");
     shownStepRows = getStepRows();
     setSize (kWidth, kHeight + (shownStepRows - 1) * (kStepRowHeight + kStepRowGap));
+}
+
+void FavKicksEditor::updateNoteLockButton()
+{
+    const bool on = noteLockButton.getToggleState();
+    noteLockButton.setColour (juce::TextButton::buttonColourId, on ? Theme::displayText : juce::Colours::transparentBlack);
+    noteLockButton.setColour (juce::TextButton::buttonOnColourId, on ? Theme::displayText : juce::Colours::transparentBlack);
+    noteLockButton.setColour (juce::TextButton::textColourOffId, on ? Theme::keyText : Theme::headerText);
+    noteLockButton.setColour (juce::TextButton::textColourOnId, on ? Theme::keyText : Theme::headerText);
 }
 
 bool FavKicksEditor::keyPressed (const juce::KeyPress& key)
@@ -578,31 +632,21 @@ void FavKicksEditor::setUpModelKeys()
         auto& key = modelKeys[static_cast<size_t> (i)];
         key = std::make_unique<ModelKeyButton> (getKickModelSpec (i).name, *kKeyColours[i]);
         key->setButtonText (getKickModelSpec (i).name);
+        key->setTooltip ("Starting point of the " + juce::String (getKickModelSpec (i).name) + " - right-click to save it as a kick");
         key->onClick = [this, i]
         {
             // P-LOCK editing: the key becomes the selected note's source.
             if (knobsEditLocks)
             {
-                kickProcessor.setNoteSource (lockKey, i, SampleTabs::kScratch);
+                kickProcessor.setNoteSource (lockKey, i, FavKicksProcessor::kScratchKick);
                 updateNoteLockEditing();
                 return;
             }
 
-            if (i == static_cast<int> (KickModelId::Sample))
-            {
-                // The SAMPLE key always opens the scratch tab, even from a saved tab.
-                kickProcessor.selectSampleTab (SampleTabs::kScratch);
-                showSelectedModel (getCurrentModel());
-            }
-            else if (modelAttachment != nullptr)
-            {
-                modelAttachment->setValueAsCompleteGesture (static_cast<float> (i));
-            }
+            kickProcessor.selectScratchKick (i);
+            onKickChanged();
         };
-
-        // SAMPLE: right-click to save it as a new tab
-        if (i == static_cast<int> (KickModelId::Sample))
-            key->onPopupMenu = [this] { showTabMenu (SampleTabs::kScratch); };
+        key->onPopupMenu = [this, i] { showModelKeyMenu (i); };
         keysHolder.addAndMakeVisible (*key);
     }
 
@@ -619,20 +663,25 @@ void FavKicksEditor::setUpModelKeys()
 
 void FavKicksEditor::showSelectedModel (int)
 {
-    // Lights the key of the shown source (the note's own while editing P-LOCKs).
+    // Lights the key of the shown kick (the note's source while editing P-LOCKs).
     const int shownModel = getShownModel();
-    const bool scratchTab = getShownTab() == SampleTabs::kScratch;
+    const int shownKick = getShownKick();
     lastShownModel = shownModel;
-    lastShownTab = getShownTab();
+    lastShownKick = shownKick;
 
     for (int i = 0; i < kNumModels; ++i)
-    {
-        const bool lit = (i == shownModel) && (i != static_cast<int> (KickModelId::Sample) || scratchTab);
-        modelKeys[static_cast<size_t> (i)]->setToggleState (lit, juce::dontSendNotification);
-    }
+        modelKeys[static_cast<size_t> (i)]->setToggleState (shownKick == FavKicksProcessor::kScratchKick && i == shownModel,
+                                                           juce::dontSendNotification);
 
     refreshKeyStates();
     updateWellForModel (shownModel);
+}
+
+void FavKicksEditor::onKickChanged()
+{
+    // A kick brings its own loop mode and blends: re-attach what depends on them.
+    updateLoopMode();
+    showSelectedModel (getCurrentModel());
 }
 
 int FavKicksEditor::getShownModel() const
@@ -646,11 +695,11 @@ int FavKicksEditor::getShownModel() const
     return getCurrentModel();
 }
 
-int FavKicksEditor::getShownTab() const
+int FavKicksEditor::getShownKick() const
 {
     if (knobsEditLocks && kickProcessor.getNoteSourceModel (lockKey) >= 0)
-        return kickProcessor.getNoteSourceTab (lockKey);
-    return kickProcessor.getActiveSampleTab();
+        return kickProcessor.getNoteSourceKick (lockKey);
+    return kickProcessor.getActiveKick();
 }
 
 int FavKicksEditor::getCurrentModel() const
@@ -705,9 +754,10 @@ void FavKicksEditor::updateWellForModel (int modelIndex)
     const bool is707 = (modelIndex == static_cast<int> (KickModelId::TR707));
     const bool isLinnDrum = (modelIndex == static_cast<int> (KickModelId::LinnDrum));
     const bool hasSlot = FavKicksProcessor::modelHasSlot (modelIndex);
-    const bool slotLoaded = hasSlot && kickProcessor.isModelSlotLoaded (modelIndex);
-    const bool hasLayerA = isSample && kickProcessor.hasTabLayer (getShownTab(), 0);
-    const bool hasLayerB = isSample && kickProcessor.hasTabLayer (getShownTab(), 1);
+    const int shownKick = getShownKick();
+    const bool slotLoaded = hasSlot && kickProcessor.hasKickLayerOf (modelIndex, shownKick, 0);
+    const bool hasLayerA = isSample && kickProcessor.hasKickLayerOf (modelIndex, shownKick, 0);
+    const bool hasLayerB = isSample && kickProcessor.hasKickLayerOf (modelIndex, shownKick, 1);
     const bool canLoad = ! knobsEditLocks;   // Loading always goes to the base sound
     const bool showBlend = is707 || slotLoaded || hasLayerB;
 
@@ -789,42 +839,33 @@ void FavKicksEditor::layoutWell (int modelIndex)
     builtInInfoLabel.setBounds (kMargin + 12, wellInnerY, infoRight - (kMargin + 12), innerHeight);
 }
 
-bool FavKicksEditor::isSampleTabActive (int tabIndex) const
+void FavKicksEditor::rebuildKickKeys()
 {
-    return getShownModel() == static_cast<int> (KickModelId::Sample)
-        && getShownTab() == tabIndex;
-}
+    kickKeys.clear();
+    kickKeyNames.clear();
 
-void FavKicksEditor::rebuildUserTabKeys()
-{
-    // Colours continue the pattern of the model keys.
-    const juce::Colour* const palette[] = { &Theme::keyYellow, &Theme::keyCream, &Theme::keyRed, &Theme::keyOrange };
-
-    userTabKeys.clear();
-    userTabNames.clear();
-
-    for (int i = 0; i < kickProcessor.getNumSavedTabs(); ++i)
+    for (int i = 0; i < kickProcessor.getNumSavedKicks(); ++i)
     {
-        const auto name = kickProcessor.getSavedTabName (i);
-        userTabNames.add (name);
+        const auto name = kickProcessor.getSavedKickName (i);
+        kickKeyNames.add (name);
 
-        auto key = std::make_unique<ModelKeyButton> (name, *palette[static_cast<size_t> (i) % 4]);
+        auto key = std::make_unique<ModelKeyButton> (name, *kUserKeyColours[static_cast<size_t> (i) % 4]);
         key->setButtonText (name);
         key->onClick = [this, i]
         {
             if (knobsEditLocks)
             {
-                kickProcessor.setNoteSource (lockKey, static_cast<int> (KickModelId::Sample), i);
+                kickProcessor.setNoteSource (lockKey, -1, i);
                 updateNoteLockEditing();
                 return;
             }
 
-            kickProcessor.selectSampleTab (i);
-            showSelectedModel (getCurrentModel());
+            kickProcessor.selectSavedKick (i);
+            onKickChanged();
         };
-        key->onPopupMenu = [this, i] { showTabMenu (i); };
+        key->onPopupMenu = [this, i] { showKickMenu (i); };
         keysHolder.addAndMakeVisible (*key);
-        userTabKeys.push_back (std::move (key));
+        kickKeys.push_back (std::move (key));
     }
 
     refreshKeyStates();
@@ -832,11 +873,16 @@ void FavKicksEditor::rebuildUserTabKeys()
 
 void FavKicksEditor::refreshKeyStates()
 {
-    for (size_t i = 0; i < userTabKeys.size(); ++i)
-        userTabKeys[i]->setToggleState (isSampleTabActive (static_cast<int> (i)), juce::dontSendNotification);
+    const int shownKick = getShownKick();
+    for (size_t i = 0; i < kickKeys.size(); ++i)
+    {
+        kickKeys[i]->setToggleState (static_cast<int> (i) == shownKick, juce::dontSendNotification);
+        kickKeys[i]->setModified (kickProcessor.isSavedKickModified (static_cast<int> (i)));
+    }
 
-    if (saveTabKey != nullptr)
-        saveTabKey->setVisible (! knobsEditLocks && getShownModel() == static_cast<int> (KickModelId::Sample) && kickProcessor.hasSampleLayer (0));
+    const bool showSave = ! knobsEditLocks;
+    if (saveKickKey != nullptr && saveKickKey->isVisible() != showSave)
+        saveKickKey->setVisible (showSave);
 
     layoutKeys();
 }
@@ -853,16 +899,16 @@ void FavKicksEditor::layoutKeys()
         x += kKeyWidth + kKeyGap;
     }
 
-    for (auto& key : userTabKeys)
+    for (auto& key : kickKeys)
     {
         const int width = key->getIdealWidth (kKeyWidth, kMaxUserKeyWidth);
         key->setBounds (x, 0, width, kKeyHeight);
         x += width + kKeyGap;
     }
 
-    if (saveTabKey != nullptr && saveTabKey->isVisible())
+    if (saveKickKey != nullptr && saveKickKey->isVisible())
     {
-        saveTabKey->setBounds (x, 0, kKeyWidth, kKeyHeight);
+        saveKickKey->setBounds (x, 0, kKeyWidth, kKeyHeight);
         x += kKeyWidth + kKeyGap;
     }
 
@@ -871,114 +917,288 @@ void FavKicksEditor::layoutKeys()
     keysHolder.setSize (juce::jmax (x - kKeyGap, viewWidth), kKeyHeight);
 }
 
-void FavKicksEditor::showTabMenu (int tabIndex)
+void FavKicksEditor::showModelKeyMenu (int model)
 {
-    const bool isScratch = tabIndex == SampleTabs::kScratch;
-    const bool canSave = kickProcessor.hasTabLayer (tabIndex, 0) && ! knobsEditLocks;
+    juce::PopupMenu menu;
+    menu.addSectionHeader (getKickModelSpec (model).name);
+
+    // Both act on the model key's kick: open it first.
+    const auto openIt = [this, model]
+    {
+        if (kickProcessor.getActiveKick() != FavKicksProcessor::kScratchKick || getCurrentModel() != model)
+        {
+            kickProcessor.selectScratchKick (model);
+            onKickChanged();
+        }
+    };
+
+    menu.addItem ("Save as new kick...", ! knobsEditLocks, false, [this, openIt]
+    {
+        openIt();
+        askNameAndSaveKick();
+    });
+    menu.addItem ("Reset to the original sound", ! knobsEditLocks, false, [this, openIt]
+    {
+        openIt();
+        resetToModelDefaults();
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (modelKeys[static_cast<size_t> (model)].get()));
+}
+
+void FavKicksEditor::showKickMenu (int kickIndex)
+{
+    const bool modified = kickProcessor.isSavedKickModified (kickIndex);
+    const bool canEdit = ! knobsEditLocks;
+
+    // Save, save as and revert act on the playing kick: open this one first.
+    const auto openIt = [this, kickIndex]
+    {
+        if (kickProcessor.getActiveKick() != kickIndex)
+        {
+            kickProcessor.selectSavedKick (kickIndex);
+            onKickChanged();
+        }
+    };
 
     juce::PopupMenu menu;
-    menu.addSectionHeader (isScratch ? juce::String ("SAMPLE") : kickProcessor.getSavedTabName (tabIndex));
-    menu.addItem (isScratch ? "Save as new tab..." : "Save a copy as new tab...", canSave, false, [this, tabIndex]
+    menu.addSectionHeader (kickProcessor.getSavedKickName (kickIndex));
+    menu.addItem ("Save", canEdit && modified, false, [this, openIt]
     {
-        // The copy is made from the active tab: open this one first.
-        if (kickProcessor.getActiveSampleTab() != tabIndex || getCurrentModel() != static_cast<int> (KickModelId::Sample))
+        openIt();
+        if (! kickProcessor.saveActiveKick())
+            loadErrorText = "Could not save the kick";
+        onKickChanged();
+    });
+    menu.addItem ("Save as new kick...", canEdit, false, [this, openIt]
+    {
+        openIt();
+        askNameAndSaveKick();
+    });
+    menu.addItem ("Revert to saved", canEdit && modified, false, [this, openIt]
+    {
+        openIt();
+        kickProcessor.revertActiveKick();
+        onKickChanged();
+    });
+
+    menu.addSeparator();
+    menu.addItem ("Rename...", [this, kickIndex]
+    {
+        askForName ("Rename kick", {}, kickProcessor.getSavedKickName (kickIndex), "Rename", [this, kickIndex] (const juce::String& name)
         {
-            kickProcessor.selectSampleTab (tabIndex);
-            showSelectedModel (getCurrentModel());
+            kickProcessor.renameSavedKick (kickIndex, name);
+            rebuildKickKeys();
+        });
+    });
+    menu.addItem ("Delete...", [this, kickIndex]
+    {
+        askToConfirm ("Delete kick", "Delete \"" + kickProcessor.getSavedKickName (kickIndex) + "\" and its samples? This cannot be undone.",
+                      "Delete", [this, kickIndex]
+        {
+            kickProcessor.deleteSavedKick (kickIndex);
+            rebuildKickKeys();
+            onKickChanged();
+        });
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (kickKeys[static_cast<size_t> (kickIndex)].get()));
+}
+
+void FavKicksEditor::askNameAndSaveKick()
+{
+    const int active = kickProcessor.getActiveKick();
+    const auto defaultName = active >= 0 ? kickProcessor.getSavedKickName (active) + " 2"
+                                         : juce::String (getKickModelSpec (getCurrentModel()).name) + " " + juce::String (kickProcessor.getNumSavedKicks() + 1);
+
+    askForName ("Save kick", "Name of the new kick: its model, samples and settings. It is kept in every FavKicks until you delete it.",
+                defaultName, "Save", [this] (const juce::String& name)
+    {
+        if (kickProcessor.saveKickAs (name) >= 0)
+        {
+            rebuildKickKeys();
+            onKickChanged();
+            keysViewport.setViewPosition (keysHolder.getWidth(), 0);   // Bring the new key into view
         }
-        askNameAndSaveTab();
+        else
+        {
+            loadErrorText = "Could not save the kick";
+            timerCallback();
+        }
+    });
+}
+
+void FavKicksEditor::askForName (const juce::String& title, const juce::String& message, const juce::String& defaultName,
+                                 const juce::String& buttonText, std::function<void (const juce::String&)> onName)
+{
+    nameDialog = std::make_unique<juce::AlertWindow> (title, message, juce::MessageBoxIconType::NoIcon, this);
+    nameDialog->addTextEditor ("name", defaultName, "Name");
+    nameDialog->addButton (buttonText, 1, juce::KeyPress (juce::KeyPress::returnKey));
+    nameDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    lookAndFeel->styleDialog (*nameDialog, buttonText);
+
+    nameDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this, onName] (int result)
+    {
+        const auto name = nameDialog != nullptr ? nameDialog->getTextEditorContents ("name").trim() : juce::String();
+        nameDialog.reset();
+
+        if (result == 1 && name.isNotEmpty() && onName != nullptr)
+            onName (name);
+    }), false);
+}
+
+void FavKicksEditor::askToConfirm (const juce::String& title, const juce::String& message, const juce::String& buttonText,
+                                   std::function<void()> onConfirm)
+{
+    nameDialog = std::make_unique<juce::AlertWindow> (title, message, juce::MessageBoxIconType::NoIcon, this);
+    nameDialog->addButton (buttonText, 1, juce::KeyPress (juce::KeyPress::returnKey));
+    nameDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    lookAndFeel->styleDialog (*nameDialog, buttonText);
+
+    nameDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this, onConfirm] (int result)
+    {
+        nameDialog.reset();
+        if (result == 1 && onConfirm != nullptr)
+            onConfirm();
+    }), false);
+}
+
+ModelKeyButton* FavKicksEditor::getPatternKey (int patternIndex) const
+{
+    if (patternIndex == FavKicksProcessor::kScratchPattern)
+        return scratchPatternKey.get();
+    return (patternIndex >= 0 && patternIndex < static_cast<int> (patternKeys.size())) ? patternKeys[static_cast<size_t> (patternIndex)].get() : nullptr;
+}
+
+void FavKicksEditor::rebuildPatternKeys()
+{
+    patternKeys.clear();
+    patternKeyNames.clear();
+
+    for (int i = 0; i < kickProcessor.getNumSavedPatterns(); ++i)
+    {
+        const auto name = kickProcessor.getSavedPatternName (i);
+        patternKeyNames.add (name);
+
+        auto key = std::make_unique<ModelKeyButton> (name, *kUserKeyColours[static_cast<size_t> (i + 1) % 4]);
+        key->setButtonText (name);
+        key->setTextHeight (17.0f);
+        key->onClick = [this, i]
+        {
+            kickProcessor.selectPattern (i);
+            refreshPatternKeys();
+        };
+        key->onPopupMenu = [this, i] { showPatternMenu (i); };
+        patternHolder.addAndMakeVisible (*key);
+        patternKeys.push_back (std::move (key));
+    }
+
+    refreshPatternKeys();
+}
+
+void FavKicksEditor::refreshPatternKeys()
+{
+    // The playing pattern is lit; one waiting for the loop end blinks.
+    const int active = kickProcessor.getActivePattern();
+    const int queued = kickProcessor.getQueuedPattern();
+    const bool blinkOn = (juce::Time::getMillisecondCounter() / 200) % 2 == 0;
+
+    for (int i = FavKicksProcessor::kScratchPattern; i < static_cast<int> (patternKeys.size()); ++i)
+    {
+        if (auto* key = getPatternKey (i))
+        {
+            key->setToggleState (i == active || (i == queued && blinkOn), juce::dontSendNotification);
+            key->setModified (kickProcessor.isPatternModified (i));
+        }
+    }
+
+    layoutPatternKeys();
+}
+
+void FavKicksEditor::layoutPatternKeys()
+{
+    int x = 0;
+    const auto place = [&x] (ModelKeyButton& key, int width)
+    {
+        key.setBounds (x, 0, width, kPatternKeyHeight);
+        x += width + kKeyGap;
+    };
+
+    if (scratchPatternKey != nullptr)
+        place (*scratchPatternKey, scratchPatternKey->getIdealWidth (kPatternKeyWidth, kMaxUserKeyWidth));
+    for (auto& key : patternKeys)
+        place (*key, key->getIdealWidth (kPatternKeyWidth, kMaxUserKeyWidth));
+    if (savePatternKey != nullptr)
+        place (*savePatternKey, kPatternKeyWidth);
+
+    const int viewWidth = kWidth - 2 * kMargin;
+    patternViewport.setBounds (kMargin, kPatternKeysY, viewWidth, kPatternKeyHeight + kPatternScrollBarGap + kPatternScrollBarHeight);
+    patternHolder.setSize (juce::jmax (x - kKeyGap, viewWidth), kPatternKeyHeight);
+}
+
+void FavKicksEditor::showPatternMenu (int patternIndex)
+{
+    const bool isScratch = patternIndex == FavKicksProcessor::kScratchPattern;
+    const bool isActive = kickProcessor.getActivePattern() == patternIndex;
+    const bool modified = kickProcessor.isPatternModified (patternIndex);
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader (isScratch ? juce::String ("PATTERN") : kickProcessor.getSavedPatternName (patternIndex));
+
+    // Saving and reverting act on the playing pattern.
+    menu.addItem ("Save", ! isScratch && isActive && modified, false, [this]
+    {
+        kickProcessor.saveActivePattern();
+        refreshPatternKeys();
+    });
+    menu.addItem ("Save as new pattern...", isActive, false, [this] { askNameAndSavePattern(); });
+    menu.addItem ("Revert to saved", ! isScratch && isActive && modified, false, [this]
+    {
+        kickProcessor.revertActivePattern();
+        refreshPatternKeys();
+        refreshSteps();
     });
 
     if (! isScratch)
     {
         menu.addSeparator();
-        menu.addItem ("Rename...", [this, tabIndex] { askNameAndRenameTab (tabIndex); });
-        menu.addItem ("Delete tab...", [this, tabIndex] { askAndDeleteTab (tabIndex); });
+        menu.addItem ("Rename...", [this, patternIndex]
+        {
+            askForName ("Rename pattern", {}, kickProcessor.getSavedPatternName (patternIndex), "Rename", [this, patternIndex] (const juce::String& name)
+            {
+                kickProcessor.renameSavedPattern (patternIndex, name);
+                rebuildPatternKeys();
+            });
+        });
+        menu.addItem ("Delete...", [this, patternIndex]
+        {
+            askToConfirm ("Delete pattern", "Delete \"" + kickProcessor.getSavedPatternName (patternIndex) + "\"? This cannot be undone.",
+                          "Delete", [this, patternIndex]
+            {
+                kickProcessor.deleteSavedPattern (patternIndex);
+                rebuildPatternKeys();
+            });
+        });
     }
 
-    juce::Component* key = isScratch ? static_cast<juce::Component*> (modelKeys[static_cast<size_t> (KickModelId::Sample)].get())
-                                     : static_cast<juce::Component*> (userTabKeys[static_cast<size_t> (tabIndex)].get());
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (key));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (getPatternKey (patternIndex)));
 }
 
-void FavKicksEditor::askNameAndSaveTab()
+void FavKicksEditor::askNameAndSavePattern()
 {
-    tabDialog = std::make_unique<juce::AlertWindow> ("Save as tab",
-                                                     "Name of the new tab. It is kept in every FavKicks until you delete it.",
-                                                     juce::MessageBoxIconType::NoIcon, this);
-    // From a saved tab, the new tab is a copy of it.
-    const int activeTab = kickProcessor.getActiveSampleTab();
-    const auto defaultName = activeTab == SampleTabs::kScratch ? "Kick " + juce::String (kickProcessor.getNumSavedTabs() + 1)
-                                                               : kickProcessor.getSavedTabName (activeTab) + " 2";
-    tabDialog->addTextEditor ("name", defaultName, "Name");
-    tabDialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    tabDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    lookAndFeel->styleDialog (*tabDialog, "Save");
+    const int active = kickProcessor.getActivePattern();
+    const auto defaultName = active >= 0 ? kickProcessor.getSavedPatternName (active) + " 2"
+                                         : "Pattern " + juce::String (kickProcessor.getNumSavedPatterns() + 1);
 
-    tabDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this] (int result)
+    askForName ("Save pattern", "Name of the new pattern: steps, length, shuffle, locks and automation. It is kept in every FavKicks until you delete it.",
+                defaultName, "Save", [this] (const juce::String& name)
     {
-        const auto name = tabDialog != nullptr ? tabDialog->getTextEditorContents ("name") : juce::String();
-        tabDialog.reset();
-
-        if (result != 1)
-            return;
-
-        if (kickProcessor.saveSampleTabAs (name) >= 0)
+        if (kickProcessor.savePatternAs (name) >= 0)
         {
-            rebuildUserTabKeys();
-            showSelectedModel (getCurrentModel());
-
-            // Bring the new key into view.
-            keysViewport.setViewPosition (keysHolder.getWidth(), 0);
+            rebuildPatternKeys();
+            patternViewport.setViewPosition (patternHolder.getWidth(), 0);
         }
-        else
-        {
-            loadErrorText = "Could not save the tab";
-            timerCallback();
-        }
-    }), false);
-}
-
-void FavKicksEditor::askNameAndRenameTab (int tabIndex)
-{
-    tabDialog = std::make_unique<juce::AlertWindow> ("Rename tab", juce::String(), juce::MessageBoxIconType::NoIcon, this);
-    tabDialog->addTextEditor ("name", kickProcessor.getSavedTabName (tabIndex), "Name");
-    tabDialog->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    tabDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    lookAndFeel->styleDialog (*tabDialog, "Rename");
-
-    tabDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this, tabIndex] (int result)
-    {
-        const auto name = tabDialog != nullptr ? tabDialog->getTextEditorContents ("name") : juce::String();
-        tabDialog.reset();
-
-        if (result == 1)
-        {
-            kickProcessor.renameSavedTab (tabIndex, name);
-            rebuildUserTabKeys();
-        }
-    }), false);
-}
-
-void FavKicksEditor::askAndDeleteTab (int tabIndex)
-{
-    tabDialog = std::make_unique<juce::AlertWindow> ("Delete tab",
-        "Delete \"" + kickProcessor.getSavedTabName (tabIndex) + "\" and its samples? This cannot be undone.",
-        juce::MessageBoxIconType::NoIcon, this);
-    tabDialog->addButton ("Delete", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    tabDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    lookAndFeel->styleDialog (*tabDialog, "Delete");
-
-    tabDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this, tabIndex] (int result)
-    {
-        tabDialog.reset();
-        if (result != 1)
-            return;
-
-        kickProcessor.deleteSavedTab (tabIndex);
-        rebuildUserTabKeys();
-        showSelectedModel (getCurrentModel());
-    }), false);
+    });
 }
 
 void FavKicksEditor::setUpKnob (Knob& knob, const char* paramId, const juce::String& title)
@@ -1010,18 +1230,20 @@ void FavKicksEditor::setUpKnob (Knob& knob, const char* paramId, const juce::Str
 
 void FavKicksEditor::resetToModelDefaults()
 {
-    // All knobs are relative to the model, so their defaults give the original sound.
+    // Every setting is relative to the model, so the defaults give its original sound.
+    // The model and the samples stay.
     auto& state = kickProcessor.getValueTreeState();
 
-    for (const auto& info : kKnobInfos)
+    for (int i = 0; i < KickParams::numParams; ++i)
     {
-        if (auto* param = state.getParameter (info.paramId))
+        if (auto* param = state.getParameter (KickParams::getParamId (i)))
         {
             param->beginChangeGesture();
             param->setValueNotifyingHost (param->getDefaultValue());
             param->endChangeGesture();
         }
     }
+    updateLoopMode();
 }
 
 void FavKicksEditor::openSampleChooser()
@@ -1042,10 +1264,10 @@ void FavKicksEditor::loadFileForCurrentModel (const juce::File& file)
 {
     const int model = getCurrentModel();
 
-    // Synth models: the file goes into the model's own slot.
+    // Synth models: the file is layered with the synthesis.
     if (FavKicksProcessor::modelHasSlot (model))
     {
-        if (! kickProcessor.loadModelSlot (model, file))
+        if (! kickProcessor.loadKickLayer (0, file))
         {
             loadErrorText = "Could not read " + file.getFileName();
             timerCallback();
@@ -1067,21 +1289,22 @@ void FavKicksEditor::loadFileForCurrentModel (const juce::File& file)
         return;
     }
 
-    // SAMPLE and saved tabs: fill layer A first, then layer B.
+    // Sample model: fill layer A first, then layer B.
     if (model == static_cast<int> (KickModelId::Sample))
     {
-        loadSampleLayerFromFile (kickProcessor.hasSampleLayer (0) ? 1 : 0, file);
+        loadSampleLayerFromFile (kickProcessor.hasKickLayer (0) ? 1 : 0, file);
         return;
     }
 
-    // 707 and LinnDrum: switch to the SAMPLE tab and load the file as its layer A.
-    kickProcessor.selectSampleTab (SampleTabs::kScratch);
+    // 707 and LinnDrum: switch to the SAMPLE key and load the file as its layer A.
+    kickProcessor.selectScratchKick (static_cast<int> (KickModelId::Sample));
+    onKickChanged();
     loadSampleLayerFromFile (0, file);
 }
 
 void FavKicksEditor::loadSampleLayerFromFile (int layer, const juce::File& file)
 {
-    if (! kickProcessor.loadSampleLayer (layer, file))
+    if (! kickProcessor.loadKickLayer (layer, file))
     {
         loadErrorText = "Could not read " + file.getFileName();
         timerCallback();
@@ -1117,12 +1340,6 @@ void FavKicksEditor::openLayerChooser (int layer)
         if (file.existsAsFile())
             loadSampleLayerFromFile (layer, file);
     });
-}
-
-void FavKicksEditor::selectSampleModel()
-{
-    if (modelAttachment != nullptr)
-        modelAttachment->setValueAsCompleteGesture (static_cast<float> (KickModelId::Sample));
 }
 
 void FavKicksEditor::timerCallback()
@@ -1169,15 +1386,16 @@ void FavKicksEditor::timerCallback()
     juce::String text;
     juce::String textB;
 
+    const int shownKick = getShownKick();
     if (FavKicksProcessor::modelHasSlot (model))
     {
-        const auto name = kickProcessor.getModelSlotName (model);
+        const auto name = kickProcessor.getKickLayerNameOf (model, shownKick, 0);
         text = name.isEmpty() ? juce::String ("drop a kick here to layer it") : name;
     }
     else
     {
-        const auto nameA = kickProcessor.getTabLayerName (getShownTab(), 0);
-        const auto nameB = kickProcessor.getTabLayerName (getShownTab(), 1);
+        const auto nameA = kickProcessor.getKickLayerNameOf (model, shownKick, 0);
+        const auto nameB = kickProcessor.getKickLayerNameOf (model, shownKick, 1);
         text = nameA.isEmpty() ? juce::String ("drop an audio file here") : nameA;
         textB = nameB.isEmpty() ? juce::String ("optional") : nameB;
     }
@@ -1190,12 +1408,31 @@ void FavKicksEditor::timerCallback()
     if (layerBNameLabel.getText() != textB)
         layerBNameLabel.setText (textB, juce::dontSendNotification);
 
-    // Another action may have added, renamed or removed tabs.
+    // Another action may have added, renamed or removed kicks or patterns.
     juce::StringArray names;
-    for (int i = 0; i < kickProcessor.getNumSavedTabs(); ++i)
-        names.add (kickProcessor.getSavedTabName (i));
-    if (names != userTabNames)
-        rebuildUserTabKeys();
+    for (int i = 0; i < kickProcessor.getNumSavedKicks(); ++i)
+        names.add (kickProcessor.getSavedKickName (i));
+    if (names != kickKeyNames)
+        rebuildKickKeys();
+    else
+        refreshKeyStates();   // Modified dots
+
+    juce::StringArray patternNames;
+    for (int i = 0; i < kickProcessor.getNumSavedPatterns(); ++i)
+        patternNames.add (kickProcessor.getSavedPatternName (i));
+    if (patternNames != patternKeyNames)
+        rebuildPatternKeys();
+    else
+        refreshPatternKeys();
+
+    // The kick or the pattern changed from elsewhere (a session load, the host)
+    if (getShownKick() != lastShownKick)
+        onKickChanged();
+    if (noteLockButton.getToggleState() != static_cast<bool> (noteLockButton.getProperties()["shownOn"]))
+    {
+        noteLockButton.getProperties().set ("shownOn", noteLockButton.getToggleState());
+        updateNoteLockButton();
+    }
 }
 
 bool FavKicksEditor::isInterestedInFileDrag (const juce::StringArray& files)
@@ -1253,33 +1490,31 @@ void FavKicksEditor::paint (juce::Graphics& g)
     g.setFont (Theme::labelFont (16.0f));
     g.drawText ("RHYTHM KICK GENERATOR", kMargin + titleWidth + 14, 4, 220, kHeaderHeight, juce::Justification::centredLeft);
 
-    // Caption for the tempo display
-    g.setColour (Theme::headerSubText);
-    g.setFont (Theme::labelFont (14.0f));
-    if (! bpmSyncButton.isVisible())
-        g.drawText ("BPM", bpmSlider.getX() - 40, bpmSlider.getY(), 34, bpmSlider.getHeight(), juce::Justification::centredRight);
-
     // Red stripe
     g.setColour (Theme::accent);
     g.fillRect (0, kHeaderHeight, kWidth, kStripeHeight);
 
-    // Sample well
+    // KICK module: sample well and knob groups on the silver panel
     g.setColour (Theme::well);
     g.fillRoundedRectangle (juce::Rectangle<int> (kMargin, kWellY, kWidth - 2 * kMargin, kWellHeight).toFloat(), 4.0f);
 
     drawGroupPanels (g);
 
-    // Sequencer panel, in the style of the knob groups
-    const auto sequencerPanel = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin,
-                                                      kSequencerHeight + (shownStepRows - 1) * (kStepRowHeight + kStepRowGap)).toFloat();
-    g.setColour (Theme::panel.darker (0.05f));
-    g.fillRoundedRectangle (sequencerPanel, 6.0f);
-    g.setColour (Theme::rule);
-    g.drawRoundedRectangle (sequencerPanel.reduced (0.5f), 6.0f, 1.0f);
-    g.setColour (Theme::section);
-    g.setFont (Theme::boldFont (14.0f));
-    g.drawText ("SEQUENCER", sequencerPanel.withHeight (static_cast<float> (kGroupTitleHeight)).reduced (10.0f, 0.0f).translated (0.0f, 2.0f),
-                juce::Justification::centredLeft);
+    // SEQUENCER module: its own dark band across the bottom, a separate engine
+    g.setColour (Theme::header);
+    g.fillRect (0, kSequencerY, kWidth, getHeight() - kSequencerY);
+    g.setColour (Theme::accent);
+    g.fillRect (0, kSequencerY, kWidth, kSeqDarkRule);
+
+    g.setColour (Theme::headerText);
+    g.setFont (Theme::boldFont (22.0f));
+    g.drawText ("SEQUENCER", kMargin, kSeqRowY, kSeqTitleWidth, kSeqRowHeight, juce::Justification::centredLeft);
+
+    // Caption for the tempo display
+    g.setColour (Theme::headerSubText);
+    g.setFont (Theme::labelFont (14.0f));
+    if (! bpmSyncButton.isVisible())
+        g.drawText ("BPM", bpmSlider.getX() - 40, bpmSlider.getY(), 34, bpmSlider.getHeight(), juce::Justification::centredRight);
 
     // Highlight the whole window while an audio file is dragged over it.
     if (fileDragHover)
@@ -1291,32 +1526,19 @@ void FavKicksEditor::paint (juce::Graphics& g)
 
 void FavKicksEditor::resized()
 {
-    // Header buttons, right aligned
-    // Transport: record, cue, play / pause, and a small HIT
+    // Header: the name, the visualizer, and a small HIT
     hitButton.setBounds (kWidth - kMargin - 44, 14, 44, 36);
-    playButton.setBounds (hitButton.getX() - 10 - 66, 14, 66, 36);
-    cueButton.setBounds (playButton.getX() - 6 - 54, 14, 54, 36);
-    recordButton.setBounds (cueButton.getX() - 8 - 34, 15, 34, 34);
 
-    // Tempo display, with the pitch bend keys stuck to its right
-    bendKeys.setBounds (recordButton.getX() - 10 - 20, 14, 20, 36);
-    bpmSlider.setBounds (bendKeys.getX() - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
-    bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, bpmSlider.getY() + 4, 46, 24);
-
-    // Visualizer fills the space between the subtitle and the "BPM" caption
     const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "FAVKICKS"));
     const int subtitleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::labelFont (16.0f), "RHYTHM KICK GENERATOR"));
-    const int visualizerX = kMargin + titleWidth + 14 + subtitleWidth + 14;
-    const int visualizerRight = bpmSlider.getX() - 54 - 10;   // Room for the "BPM" caption or the SYNC button
-    arcVisualizer.setBounds (visualizerX, 14, juce::jmax (40, visualizerRight - visualizerX), 36);
+    const int visualizerX = kMargin + titleWidth + 14 + subtitleWidth + 18;
+    arcVisualizer.setBounds (visualizerX, 14, juce::jmax (40, hitButton.getX() - 18 - visualizerX), 36);
 
-    // Key row (scrollable)
+    // Kick row (scrollable), well and knobs; then the sequencer module
     layoutKeys();
-    layoutSequencer();
-
     layoutWell (getShownModel());
-
     layoutKnobGroups();
+    layoutSequencer();
 }
 
 const char* FavKicksEditor::paramIdForKnob (int knobIndex) const
@@ -1430,7 +1652,7 @@ void FavKicksEditor::updateNoteLockEditing()
     }
 
     // The keys and the well follow the note's source lock.
-    if (getShownModel() != lastShownModel || getShownTab() != lastShownTab)
+    if (getShownModel() != lastShownModel || getShownKick() != lastShownKick)
         showSelectedModel (getShownModel());
 
     refreshLockKnobs();
@@ -1666,8 +1888,8 @@ void FavKicksEditor::setUpSequencer()
 
         label.setText (title, juce::dontSendNotification);
         label.setFont (Theme::labelFont (15.0f));
-        label.setJustificationType (juce::Justification::centred);
-        label.setColour (juce::Label::textColourId, Theme::label);
+        label.setJustificationType (juce::Justification::centredRight);
+        label.setColour (juce::Label::textColourId, Theme::headerSubText);   // On the dark sequencer module
         addAndMakeVisible (label);
     };
     setUpDisplay (seqLengthSlider, seqLengthLabel, ParamIds::seqLength, "STEPS", seqLengthAttachment);
@@ -1681,27 +1903,42 @@ void FavKicksEditor::setUpSequencer()
 
 void FavKicksEditor::layoutSequencer()
 {
-    const int rows = shownStepRows;
-    const int panelHeight = kSequencerHeight + (rows - 1) * (kStepRowHeight + kStepRowGap);
-    auto area = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin, panelHeight).reduced (kGroupPadding + 4, 0);
-    area.removeFromTop (kGroupTitleHeight);
-    area.removeFromBottom (8);
+    // Transport row: title, record, cue, play, tempo with its bend keys ... P-LOCK, steps, shuffle
+    const int y = kSeqRowY;
+    const int h = kSeqRowHeight;
+    int x = kMargin + kSeqTitleWidth;
 
-    // Steps and shuffle on the left of the first row, each a label over a display
-    auto firstRow = area.withHeight (kStepRowHeight);
-    const auto layoutDisplay = [&firstRow] (juce::Slider& slider, juce::Label& label)
+    recordButton.setBounds (x, y + 1, 34, 34);
+    x += 34 + 8;
+    cueButton.setBounds (x, y, 50, h);
+    x += 50 + 6;
+    playButton.setBounds (x, y, 62, h);
+    x += 62 + 12;
+
+    // "BPM" caption, or SYNC when the host gives a tempo, then the display and its bend keys
+    bpmSyncButton.setBounds (x, y + 6, 44, 24);
+    x += 44 + 6;
+    bpmSlider.setBounds (x, y, kBpmDisplayWidth, h);
+    bendKeys.setBounds (bpmSlider.getRight(), y, 20, h);
+
+    int right = kWidth - kMargin;
+    const auto placeDisplay = [&right, y, h] (juce::Slider& slider, juce::Label& label, int displayWidth, int labelWidth)
     {
-        auto column = firstRow.removeFromLeft (64);
-        firstRow.removeFromLeft (8);
-        label.setBounds (column.removeFromTop (16));
-        slider.setBounds (column.withSizeKeepingCentre (60, 28));
+        slider.setBounds (right - displayWidth, y + 4, displayWidth, h - 8);
+        label.setBounds (slider.getX() - 4 - labelWidth, y, labelWidth, h);
+        right = label.getX() - 10;
     };
-    layoutDisplay (seqLengthSlider, seqLengthLabel);
-    layoutDisplay (seqShuffleSlider, seqShuffleLabel);
-    const int keysX = firstRow.getX() + 8;
-    const int keysWidth = area.getRight() - keysX;
+    placeDisplay (seqShuffleSlider, seqShuffleLabel, 52, 50);
+    placeDisplay (seqLengthSlider, seqLengthLabel, 44, 38);
+    noteLockButton.setBounds (right - 60, y + 6, 60, 24);
 
-    // Rows of 16 keys in groups of four
+    // Pattern row
+    layoutPatternKeys();
+
+    // Rows of 16 keys in groups of four, across the module
+    const int rows = shownStepRows;
+    const int keysX = kMargin;
+    const int keysWidth = kWidth - 2 * kMargin;
     const int gaps = (kStepsPerRow - 1) * kStepGap + 3 * (kStepGroupGap - kStepGap);
     const float width = static_cast<float> (keysWidth - gaps) / static_cast<float> (kStepsPerRow);
     for (int i = 0; i < static_cast<int> (stepButtons.size()); ++i)
@@ -1714,9 +1951,9 @@ void FavKicksEditor::layoutSequencer()
         const int column = i % kStepsPerRow;
         button.setVisible (row < rows);
 
-        const float x = static_cast<float> (keysX) + static_cast<float> (column) * (width + static_cast<float> (kStepGap))
-                      + static_cast<float> (column / 4) * static_cast<float> (kStepGroupGap - kStepGap);
-        button.setBounds (juce::roundToInt (x), area.getY() + row * (kStepRowHeight + kStepRowGap), juce::roundToInt (width), kStepRowHeight);
+        const float stepX = static_cast<float> (keysX) + static_cast<float> (column) * (width + static_cast<float> (kStepGap))
+                          + static_cast<float> (column / 4) * static_cast<float> (kStepGroupGap - kStepGap);
+        button.setBounds (juce::roundToInt (stepX), kStepsY + row * (kStepRowHeight + kStepRowGap), juce::roundToInt (width), kStepRowHeight);
     }
 }
 
@@ -1864,12 +2101,6 @@ void FavKicksEditor::layoutKnobGroups()
             if (slot == kKeyTrackSlot)
             {
                 keyTrackingButton.setBounds (slotArea);
-                continue;
-            }
-
-            if (slot == kNoteLockSlot)
-            {
-                noteLockButton.setBounds (slotArea);
                 continue;
             }
 

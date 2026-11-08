@@ -5,7 +5,8 @@
 
 #include "Dsp/BandAnalyzer.h"
 #include "Dsp/KickEngine.h"
-#include "SampleTabs.h"
+#include "KickLibrary.h"
+#include "PatternLibrary.h"
 #include "NoteLocks.h"
 #include "Automation.h"
 #include "Dsp/StepSequencer.h"
@@ -96,30 +97,57 @@ public:
     // Tempo in use: the host's when following it, otherwise the BPM parameter.
     float getCurrentTempo() const;
 
-    // SAMPLE tab and saved tabs (message thread only). Each tab has two layers, A (0) and B (1).
-    bool loadSampleLayer (int layer, const juce::File& file);
-    juce::String getSampleLayerName (int layer) const;
-    bool hasSampleLayer (int layer) const;
-    int getNumSavedTabs() const;
-    juce::String getSavedTabName (int tabIndex) const;
-    int getActiveSampleTab() const;                     // SampleTabs::kScratch = the SAMPLE tab
-    void selectSampleTab (int tabIndex);                // Also selects the Sample model
-    int saveSampleTabAs (const juce::String& name);     // Returns the new tab's index, or -1
-    void deleteSavedTab (int tabIndex);
-    void renameSavedTab (int tabIndex, const juce::String& newName);
+    // Kicks (message thread). A kick is a model with all its sound settings and samples.
+    // The model keys are unsaved starting points (one per model, kept with the session);
+    // saved kicks are the user's favourites, shared by every FavKicks instance. Edits of a
+    // saved kick stay pending (modified) until it is saved or reverted.
+    static constexpr int kScratchKick = -1;
+    int getNumSavedKicks() const;
+    juce::String getSavedKickName (int index) const;
+    int getSavedKickModel (int index) const;
+    bool isSavedKickModified (int index) const;
+    int getActiveKick() const;   // Saved index, or kScratchKick (the model key of the model param)
+    void selectScratchKick (int model);
+    void selectSavedKick (int index);
+    int saveKickAs (const juce::String& name);   // New saved kick from the one playing; returns its index or -1
+    bool saveActiveKick();
+    void revertActiveKick();
+    void renameSavedKick (int index, const juce::String& newName);
+    void deleteSavedKick (int index);
 
-    // Sample slots of the synth models (one per model, message thread only).
-    // Loaded files are copied to the user's application data folder and reloaded
-    // by every FavKicks instance, so a slot stays filled until it is cleared or replaced.
-    static bool modelHasSlot (int modelIndex);
-    bool loadModelSlot (int modelIndex, const juce::File& file);
-    void clearModelSlot (int modelIndex);
-    bool isModelSlotLoaded (int modelIndex) const;
-    juce::String getModelSlotName (int modelIndex) const;
+    // Samples of the playing kick: layer A (0) is the Sample model's first layer, or the
+    // sample layered with a synth model; layer B (1) is the Sample model's second layer.
+    // The model keys of synth models share their layered sample with every instance.
+    static bool modelHasSlot (int modelIndex);   // Synth models that can layer a sample
+    bool loadKickLayer (int layer, const juce::File& file);
+    void clearKickLayer (int layer);
+    bool hasKickLayer (int layer) const;
+    juce::String getKickLayerName (int layer) const;
 
-    // Locks (message thread). A key is a MIDI note (0..127, P-LOCK) or a sequencer step
-    // (kStepKeyBase + step). Note locks are those of the active saved tab when the Sample
-    // model plays a saved tab, otherwise the session's; step locks belong to the session.
+    // Same, for any kick (savedIndex: kScratchKick for the model key of model)
+    bool hasKickLayerOf (int model, int savedIndex, int layer) const;
+    juce::String getKickLayerNameOf (int model, int savedIndex, int layer) const;
+
+    // Patterns (message thread). A pattern holds the steps, length, shuffle, P-LOCK mode,
+    // note and step locks and the automation. PATTERN is the unsaved starting point; saved
+    // patterns live in a library shared by every instance. While the sequencer plays, a
+    // selected pattern takes over at the end of the loop.
+    static constexpr int kScratchPattern = -1;
+    static constexpr int kNoPattern = -2;
+    int getNumSavedPatterns() const;
+    juce::String getSavedPatternName (int index) const;
+    bool isPatternModified (int index) const;
+    int getActivePattern() const;
+    int getQueuedPattern() const;   // kNoPattern when none waits for the loop end
+    void selectPattern (int index);
+    int savePatternAs (const juce::String& name);
+    bool saveActivePattern();
+    void revertActivePattern();
+    void renameSavedPattern (int index, const juce::String& newName);
+    void deleteSavedPattern (int index);
+
+    // Locks (message thread), part of the pattern. A key is a MIDI note (0..127, P-LOCK)
+    // or a sequencer step (kStepKeyBase + step).
     static constexpr int kStepKeyBase = NoteLocks::kNumNotes;
     bool isNoteLockModeOn() const;
     int getLastPlayedNote() const;   // -1 before the first note
@@ -132,16 +160,12 @@ public:
     void clearAllNoteLocks (int key);   // Every note (a note key) or every step (a step key)
     int countNoteLocks (int note) const;
 
-    // Source lock: the note plays another model, or another tab of the Sample model
-    // (tabIndex: SampleTabs::kScratch or a saved tab). Locking a tab also locks its A/B blend.
-    void setNoteSource (int note, int model, int tabIndex);
+    // Source lock: the note plays another kick (a model key or a saved kick), with that
+    // kick's own settings; the note's other locks apply on top.
+    void setNoteSource (int note, int model, int savedIndex);
     void clearNoteSource (int note);
     int getNoteSourceModel (int note) const;   // -1 without a source lock
-    int getNoteSourceTab (int note) const;     // kScratch, or the saved tab's index
-
-    // Layers of any tab (SampleTabs::kScratch or a saved index), for the editor
-    bool hasTabLayer (int tabIndex, int layer) const;
-    juce::String getTabLayerName (int tabIndex, int layer) const;
+    int getNoteSourceKick (int note) const;    // Saved index, or kScratchKick
 
     juce::AudioProcessorValueTreeState& getValueTreeState();
 
@@ -152,42 +176,61 @@ private:
     using SoundValues = std::array<float, NoteLocks::numParams>;
 
     KickControls readControls();
-    void applySoundValues (KickControls& controls, const SoundValues& values) const;
+    void applySoundValues (KickControls& controls, const SoundValues& values, bool loopSync) const;
     void startNote (int note, float velocity, const KickControls& baseControls, int step = -1, double automationPosition = -1.0);
     void updateLiveTimbre (const KickControls& baseControls, int samplePosition);
     void recordAutomation (int numSamples);
     void publishAutomationForEditor();
     void applyAutomation (SoundValues& values, double position) const;   // Recorded values of the controls not being touched
-    double automationPositionAt (int samplePosition) const;              // In steps; -1 when the sequencer is not running
-    void assignSamples (KickControls& controls, const std::shared_ptr<const KickSample>& sampleA,
-                        const std::shared_ptr<const KickSample>& sampleB) const;
+    double automationPositionAt (int samplePosition) const;              // In pattern steps; -1 when the sequencer is not running
+    void assignSamples (KickControls& controls, const std::shared_ptr<const KickSample>& layerA,
+                        const std::shared_ptr<const KickSample>& layerB) const;
 
-    bool locksFollowTab() const;
-    NoteLocks& editableLocks();
-    const NoteLocks& editableLocks() const;
+    // Kicks
+    KickSettings* activeKickSettings();
+    const KickSettings* activeKickSettings() const;
+    const KickSettings* findKick (int model, int savedIndex) const;   // The playing one is captured first
+    KickSettings readLiveKick() const;      // Model and values from the parameters, layers of the active kick
+    void captureActiveKick();               // Parameters -> active kick
+    void applyKickToParameters (const KickSettings& settings);
+    void switchToKick (int savedIndex, int scratchModel);
+    void publishActiveKick();               // Samples of the active kick to the audio thread
+    void retainSample (const std::shared_ptr<const KickSample>& sample);
+    void writeKicksState (juce::ValueTree& state);
+    void readKicksState (const juce::ValueTree& kicks, const juce::ValueTree& state);
+    void loadLayerFromPath (KickSettings& settings, int layer, const juce::String& path, const KickSettings* saved);
+
+    // Patterns
+    PatternData capturePattern();
+    void applyPattern (const PatternData& data);
+    void switchToPattern (int index);
+    void markPatternEdited();
+    void checkQueuedPattern();
+    void writePatternsState (juce::ValueTree& state);
+    void readPatternsState (const juce::ValueTree& patterns);
+
+    // Note locks
     NoteLocks& locksForKey (int key);               // Note or step locks
     const NoteLocks& locksForKey (int key) const;
     static int lockIndex (int key);                 // Note number or step index
     void markLocksEdited();
     void publishNoteLocks();
-    void flushTabLocks();   // Writes pending edits of the active saved tab's locks to disk
-    void loadTabLocks();
     std::shared_ptr<const KickSample> readMonoSample (juce::AudioFormatReader& reader) const;
     std::shared_ptr<const KickSample> readSampleFile (const juce::File& file);
-    void publishActiveTab();
     void loadBuiltInSamples();
     std::shared_ptr<KickSample> readEmbeddedWav (const void* data, int size) const;
     void updateVisualizerFeed (const float* samples, int numSamples);
     void timerCallback() override;
+    void housekeeping();
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void readHostTempo();
 
     static constexpr size_t kNumModels = static_cast<size_t> (KickModelId::Count);
     static juce::File getSlotFolder();
     static juce::String getSlotKey (int modelIndex);
-    juce::File findSlotFile (int modelIndex) const;
+    static juce::File findSlotFile (int modelIndex);
     void loadSlotsFromDisk();
-    void publishSlot (int modelIndex, std::shared_ptr<const KickSample> sample);
+    bool storeSlotFile (int modelIndex, const juce::File& file);
 
     juce::AudioProcessorValueTreeState parameters;
     KickEngine engine;
@@ -201,8 +244,6 @@ private:
     std::atomic<bool> bpmFollowsHost { true };
     std::atomic<float> hostBpm { 0.0f };
     bool sequencerWasRunning = false;
-    std::atomic<double> freePositionNow { 0.0 };   // Free-running position, for cueDown
-    std::atomic<double> cuePosition { 0.0 };
     std::atomic<double> pendingSeek { -1.0 };      // Applied by the audio thread (-1: none)
     std::atomic<bool> cuePreviewing { false };
 
@@ -218,6 +259,7 @@ private:
     std::array<StepSequencer::Event, 64> sequencerEvents {};
     std::atomic<std::uint64_t> stepPattern { 0x1111u };   // Kick on every beat
     std::atomic<int> currentStep { -1 };
+    std::atomic<int> pendingOriginLoop { 0 };   // Next pattern starts after this loop length (0: none)
     std::atomic<float>* seqLengthParam = nullptr;
     std::atomic<float>* seqShuffleParam = nullptr;
     int renderSequencer (int numSamples);
@@ -226,9 +268,10 @@ private:
     Automation automation;
     std::atomic<bool> recordArmed { false };
     std::atomic<std::uint32_t> touchedParams { 0 };
+    std::atomic<bool> automationRecorded { false };   // Set by the audio thread, marks the pattern edited
     bool sequencerRunningNow = false;          // Audio thread, this block
     int automationLoopSteps = 16;              // Audio thread, this block
-    std::atomic<double> playheadPosition { -1.0 };   // In steps, for the editor (-1: stopped)
+    std::atomic<double> playheadPosition { -1.0 };   // In pattern steps, for the editor (-1: stopped)
     bool automationAvailable = false;          // Audio thread: automation lock held this block
 
     // One recording pass per control (audio thread)
@@ -236,7 +279,7 @@ private:
     {
         bool active = false;
         float lastValue = 0.0f;
-        double lastChange = 0.0;      // Absolute positions, in steps
+        double lastChange = 0.0;      // Pattern positions, in steps
         double previousBlock = 0.0;
     };
     std::array<RecordPass, NoteLocks::numParams> recordPasses {};
@@ -247,35 +290,51 @@ private:
     int lastSequenceLength = 16;               // Message thread, see syncAutomationLength
     double currentSampleRate = 44100.0;
 
-    // Sample handling. The message thread publishes the active tab's layers (currentSampleA/B)
-    // under sampleLock; the audio thread copies them with a try-lock (never blocks).
+    // Sample handling. The message thread publishes the active kick's layers under
+    // sampleLock; the audio thread copies them with a try-lock (never blocks).
     // retainedSamples keeps every sample alive so none is ever freed on the audio thread.
     juce::AudioFormatManager formatManager;
     juce::SpinLock sampleLock;
-    std::shared_ptr<const KickSample> currentSampleA;
-    std::shared_ptr<const KickSample> currentSampleB;
-    std::shared_ptr<const KickSample> audioThreadSampleA;
-    std::shared_ptr<const KickSample> audioThreadSampleB;
+    std::shared_ptr<const KickSample> currentLayerA;
+    std::shared_ptr<const KickSample> currentLayerB;
+    std::shared_ptr<const KickSample> audioThreadLayerA;
+    std::shared_ptr<const KickSample> audioThreadLayerB;
     std::vector<std::shared_ptr<const KickSample>> retainedSamples;
-    SampleTabs sampleTabs;
 
-    // Synth model slots: modelSlots is guarded by sampleLock, the audio thread copies the
-    // slots into audioThreadSlots with the same try-lock (locked notes may play another model).
-    std::array<std::shared_ptr<const KickSample>, kNumModels> modelSlots;
-    std::array<juce::String, kNumModels> modelSlotNames;
-    std::array<std::shared_ptr<const KickSample>, kNumModels> audioThreadSlots;
+    // Kicks: one scratch kick per model, and the saved ones
+    KickLibrary kickLibrary;
+    KickSettings defaultKick;                         // Every value at its default
+    std::array<KickSettings, kNumModels> scratchKicks;
+    int activeKick = kScratchKick;
+    int scratchModel = 0;                             // Model of the active scratch kick
+    std::array<float, KickParams::numParams> lastCapturedValues {};
+    std::array<std::atomic<float>*, KickParams::numParams> kickParams {};
+
+    // Patterns
+    PatternLibrary patternLibrary;
+    PatternData scratchPattern;                       // The PATTERN key's, while another plays
+    int activePattern = kScratchPattern;
+    int queuedPattern = kNoPattern;
+    std::atomic<int> patternRevision { 0 };
+    int cleanRevision = 0;                            // Revision of the last load or save
+    bool activePatternStartsModified = false;         // Loaded with pending edits
+    std::atomic<bool> applyingPattern { false };      // Parameter changes made by a pattern load
+    int housekeepingCountdown = 0;
 
     // Embedded samples for the 707 model (kick 1 and kick 2), loaded once at construction.
     std::shared_ptr<const KickSample> builtInSample707Kick1;
     std::shared_ptr<const KickSample> builtInSample707Kick2;
     std::shared_ptr<const KickSample> builtInSampleLinnDrum;   // LinnDrum model: single kick
 
-    // What the audio thread needs for a note's source lock, resolved on the message thread
+    // What the audio thread needs for a note's source lock, resolved on the message thread:
+    // the source kick's model, samples and settings.
     struct NoteSource
     {
         int model = -1;
-        std::shared_ptr<const KickSample> sampleA;
-        std::shared_ptr<const KickSample> sampleB;
+        std::shared_ptr<const KickSample> layerA;
+        std::shared_ptr<const KickSample> layerB;
+        SoundValues values {};
+        bool loopSync = false;
     };
 
     struct PublishedLocks
@@ -289,16 +348,12 @@ private:
     // Note locks: edited on the message thread, published as immutable copies under
     // noteLockLock; the audio thread takes them with a try-lock. retainedNoteLocks keeps
     // every published copy alive until the audio thread has let go of it.
-    NoteLocks sessionLocks;
-    NoteLocks tabLocks;
-    bool tabLocksDirty = false;
-    juce::SpinLock noteLockLock;
-    std::shared_ptr<const PublishedLocks> publishedSessionLocks;
-    std::shared_ptr<const PublishedLocks> publishedTabLocks;
-    std::shared_ptr<const PublishedLocks> audioThreadSessionLocks;
-    std::shared_ptr<const PublishedLocks> audioThreadTabLocks;
+    NoteLocks noteLocks;
     NoteLocks stepLocks;
+    juce::SpinLock noteLockLock;
+    std::shared_ptr<const PublishedLocks> publishedNoteLocks;
     std::shared_ptr<const PublishedLocks> publishedStepLocks;
+    std::shared_ptr<const PublishedLocks> audioThreadNoteLocks;
     std::shared_ptr<const PublishedLocks> audioThreadStepLocks;
     std::vector<std::shared_ptr<const PublishedLocks>> retainedNoteLocks;
     std::array<std::atomic<float>*, NoteLocks::numParams> soundParams {};
@@ -309,7 +364,6 @@ private:
 
     std::atomic<float>* modelParam = nullptr;
     std::atomic<float>* bpmParam = nullptr;
-    std::atomic<float>* sampleBlendParam = nullptr;
     std::atomic<float>* keyTrackingParam = nullptr;
     std::atomic<float>* loopSyncParam = nullptr;
 

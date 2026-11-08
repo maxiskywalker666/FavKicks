@@ -19,6 +19,12 @@ public:
     // Keys without LED (the "+ save" key) keep the LED space empty to stay aligned.
     void setShowsLed (bool shouldShow);
 
+    // Unsaved changes: a small dot in the key's corner.
+    void setModified (bool isModified);
+
+    // Text size of the key (smaller for the pattern keys).
+    void setTextHeight (float newHeight);
+
     // Width that fits the key's text (at least the standard key width).
     int getIdealWidth (int minimumWidth, int maximumWidth) const;
 
@@ -29,4 +35,6 @@ public:
 private:
     juce::Colour keyColour;
     bool showsLed = true;
+    bool modified = false;
+    float textHeight = 19.0f;
 };

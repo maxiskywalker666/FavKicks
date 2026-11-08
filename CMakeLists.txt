@@ -40,7 +40,8 @@ target_sources(FavKicks PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/Parameters.cpp
-    Source/SampleTabs.cpp
+    Source/KickLibrary.cpp
+    Source/PatternLibrary.cpp
     Source/NoteLocks.cpp
     Source/Automation.cpp
     Source/Dsp/DspUtils.cpp
