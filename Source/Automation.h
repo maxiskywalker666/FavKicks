@@ -2,39 +2,42 @@
 
 #include "NoteLocks.h"
 
+#include <juce_core/juce_core.h>
 #include <juce_data_structures/juce_data_structures.h>
 
 #include <array>
-#include <atomic>
 #include <memory>
 
-// Recorded movements of the sound controls over the sequencer loop, 6 points per step
-// (96 per bar). A point without a value leaves the control where it is. Points are
-// atomics: the audio thread records and plays them, the message thread draws, clears,
-// extends and saves them.
+// Recorded movements of the sound controls over the sequencer loop, stored per control
+// as breakpoints (position in steps, value), like DAW automation. Playback interpolates
+// linearly between breakpoints, around the loop.
+//
+// Threads: the audio thread records and plays while holding the lock (try-lock, once per
+// block); the message thread takes the lock for the rare edits (clear, extend, load, save).
 class Automation
 {
 public:
-    static constexpr int kPointsPerStep = 6;
     static constexpr int kMaxSteps = 64;
-    static constexpr int kMaxPoints = kPointsPerStep * kMaxSteps;
+    static constexpr int kMaxPointsPerParam = 4096;
     static constexpr int kNumParams = NoteLocks::numParams;
     static const juce::Identifier treeType;
 
     Automation();
 
-    // Point under a position in steps, for a loop of loopSteps steps
-    static int pointAt (double positionInSteps, int loopSteps);
+    juce::SpinLock& getLock();
 
-    bool has (int param, int point) const;
-    float get (int param, int point) const;                // Only meaningful if has() is true
-    bool get (int param, int point, float& value) const;   // False if the point has no value
-    void write (int param, int point, float value);
+    // --- Under the lock
     bool hasAny (int param) const;
 
-    // Value at a position in steps, linearly interpolated with the next point when it has
-    // a value too (smooth playback). False if the point under the position has no value.
+    // Value at a position in steps (wrapped into the loop). False when the control has no
+    // breakpoint inside the loop.
     bool getAt (int param, double positionInSteps, int loopSteps, float& value) const;
+
+    // Removes the breakpoints in [from, to) (positions inside the loop, from < to).
+    void erase (int param, double from, double to);
+
+    // Adds a breakpoint, keeping them sorted. Ignored when the control is full.
+    void add (int param, double positionInSteps, float value);
 
     void clear (int param);
     void clearAll();
@@ -46,9 +49,21 @@ public:
     void loadFrom (const juce::ValueTree& tree);
 
 private:
-    static bool isValid (int param, int point);
-    std::atomic<float>& at (int param, int point);
-    const std::atomic<float>& at (int param, int point) const;
+    struct Point
+    {
+        float position;   // In steps, 0 .. kMaxSteps
+        float value;
+    };
 
-    std::unique_ptr<std::array<std::atomic<float>, static_cast<size_t> (kNumParams * kMaxPoints)>> points;
+    struct Lane
+    {
+        std::array<Point, kMaxPointsPerParam> points;
+        int count = 0;
+    };
+
+    static bool isValid (int param);
+    int countBefore (const Lane& lane, double position) const;   // Breakpoints with position < position
+
+    juce::SpinLock lock;
+    std::unique_ptr<std::array<Lane, kNumParams>> lanes;
 };

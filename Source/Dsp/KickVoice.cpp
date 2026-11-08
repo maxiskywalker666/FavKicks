@@ -128,6 +128,7 @@ void KickVoice::trigger (const KickControls& controls, float velocity, int midiN
     filterCutoffHz = controls.filterCutoffHz;
     filterCutoffTarget = filterCutoffHz;
     filterResonance = controls.filterResonance;
+    filterResonanceTarget = filterResonance;
     filterEnvOctaves = controls.filterEnvAmount * kFilterEnvOctaves;
     filterUpdateCounter = 0;
     filter.setType (type);
@@ -333,9 +334,9 @@ void KickVoice::updateTimbre (const KickControls& live)
         filterCutoffTarget = live.filterCutoffHz;   // filterCutoffHz glides to it
         filterChanged = true;
     }
-    if (isFree (TimbreLock::filterReso) && live.filterResonance != filterResonance)
+    if (isFree (TimbreLock::filterReso) && live.filterResonance != filterResonanceTarget)
     {
-        filterResonance = live.filterResonance;
+        filterResonanceTarget = live.filterResonance;   // filterResonance glides to it
         filterChanged = true;
     }
     if (isFree (TimbreLock::filterEnv) && live.filterEnvAmount * kFilterEnvOctaves != filterEnvOctaves)
@@ -548,6 +549,12 @@ float KickVoice::renderSample()
             filterUpdateCounter = kFilterUpdateInterval - 1;
             if (filterCutoffHz != filterCutoffTarget)
                 filterCutoffHz = glideCutoff (filterCutoffHz, filterCutoffTarget);
+            if (filterResonance != filterResonanceTarget)
+            {
+                filterResonance += (filterResonanceTarget - filterResonance) * kCutoffSmoothing;
+                if (std::abs (filterResonanceTarget - filterResonance) < 1.0e-4f)
+                    filterResonance = filterResonanceTarget;
+            }
             filter.setCutoff (filterCutoffHz * std::exp2 (filterEnvOctaves * envelope), filterResonance);
         }
         x = filter.process (x);

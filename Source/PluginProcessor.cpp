@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 
+#include <limits>
+
 #include "Parameters.h"
 #include "PluginEditor.h"
 
@@ -143,7 +145,8 @@ void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<co
 
 namespace
 {
-    constexpr int kTimbreChunk = 32;   // Samples between live timbre updates while the sequencer plays
+    constexpr int kTimbreChunk = 32;          // Samples between live timbre updates while the sequencer plays
+    constexpr double kHoldGapSeconds = 0.05;  // A knob still for longer than this is recorded as held
 
     // TimbreLock bit of a lockable control, 0 for controls set at trigger time only
     std::uint32_t timbreLockFor (int param)
@@ -264,6 +267,11 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const int numSamples = buffer.getNumSamples();
     float* mono = buffer.getWritePointer (0);
 
+    // Automation is read and recorded under its lock for the whole block. If the message
+    // thread holds it (a rare edit), this block plays without automation.
+    const juce::SpinLock::ScopedTryLockType automationLock (automation.getLock());
+    automationAvailable = automationLock.isLocked();
+
     const KickControls baseControls = readControls();
     engine.setControls (baseControls);
 
@@ -276,6 +284,7 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     readHostTempo();
     const int numSequencerEvents = renderSequencer (numSamples);
     recordAutomation (numSamples);
+    publishAutomationForEditor();
 
     // Live timbre for the playing voices: base values, with the automation under the playhead.
     // While the sequencer plays, it is refreshed every kTimbreChunk samples (smooth automation).
@@ -480,7 +489,7 @@ void FavKicksProcessor::applyAutomation (SoundValues& values, double position) c
     for (int i = 0; i < NoteLocks::numParams; ++i)
     {
         float value = 0.0f;
-        if ((touched & (1u << i)) == 0 && automation.getAt (i, position, automationLoopSteps, value))
+        if ((touched & (1u << i)) == 0 && automationAvailable && automation.getAt (i, position, automationLoopSteps, value))
             values[static_cast<size_t> (i)] = value;
     }
 }
@@ -496,24 +505,87 @@ void FavKicksProcessor::updateLiveTimbre (const KickControls& baseControls, int 
 
 void FavKicksProcessor::recordAutomation (int numSamples)
 {
+    // Breakpoints follow the gesture: one where the value changes, and one before it when
+    // the value was held (so a held knob stays flat instead of ramping to the next move).
+    // Each block also erases the old breakpoints it passes over, which overwrites them.
     const auto touched = touchedParams.load();
-    if (! sequencerRunningNow || ! recordArmed.load() || touched == 0)
-        return;
+    const bool canRecord = sequencerRunningNow && recordArmed.load() && automationAvailable;
+    const double samplesPerStep = sequencer.getSamplesPerStep();
+    const double start = sequencer.getBlockStartPosition();   // Absolute, in steps
+    const double end = start + static_cast<double> (numSamples) / samplesPerStep;
+    const auto loop = static_cast<double> (automationLoopSteps);
+    const double holdGap = kHoldGapSeconds * currentSampleRate / samplesPerStep;
 
-    // Every point the block covers gets the touched controls' current values.
-    const double start = sequencer.getBlockStartPosition();
-    const double end = start + static_cast<double> (numSamples) / sequencer.getSamplesPerStep();
-    const auto firstPoint = static_cast<long long> (std::floor (start * Automation::kPointsPerStep));
-    const auto lastPoint = std::max (firstPoint, static_cast<long long> (std::ceil (end * Automation::kPointsPerStep - 1.0e-6)) - 1);   // End is exclusive
+    const auto wrap = [loop] (double position)
+    {
+        const double wrapped = std::fmod (position, loop);
+        return wrapped < 0.0 ? wrapped + loop : wrapped;
+    };
+
+    const auto eraseSpan = [&] (int param)
+    {
+        const double from = wrap (start);
+        const double to = from + juce::jmin (end - start, loop);
+        if (to <= loop)
+        {
+            automation.erase (param, from, to);
+        }
+        else
+        {
+            automation.erase (param, from, loop);
+            automation.erase (param, 0.0, to - loop);
+        }
+    };
 
     for (int i = 0; i < NoteLocks::numParams; ++i)
     {
-        if ((touched & (1u << i)) == 0)
+        auto& pass = recordPasses[static_cast<size_t> (i)];
+        const bool recording = canRecord && (touched & (1u << i)) != 0;
+
+        if (! recording)
+        {
+            // End of a pass: the last value holds until here.
+            if (pass.active && sequencerRunningNow && automationAvailable)
+                automation.add (i, wrap (start), pass.lastValue);
+            pass.active = false;
             continue;
+        }
 
         const float value = baseSoundValues[static_cast<size_t> (i)];
-        for (auto p = firstPoint; p <= lastPoint; ++p)
-            automation.write (i, Automation::pointAt (static_cast<double> (p) / Automation::kPointsPerStep, automationLoopSteps), value);
+        eraseSpan (i);
+
+        if (! pass.active)
+        {
+            automation.add (i, wrap (start), value);
+            pass = { true, value, start, start };
+        }
+        else if (! juce::approximatelyEqual (value, pass.lastValue))
+        {
+            if (start - pass.lastChange > holdGap)
+                automation.add (i, wrap (pass.previousBlock), pass.lastValue);
+
+            automation.add (i, wrap (start), value);
+            pass.lastValue = value;
+            pass.lastChange = start;
+        }
+
+        pass.previousBlock = start;
+    }
+}
+
+void FavKicksProcessor::publishAutomationForEditor()
+{
+    if (! automationAvailable)
+        return;
+
+    const double position = sequencerRunningNow ? sequencer.getBlockStartPosition() : -1.0;
+    for (int i = 0; i < NoteLocks::numParams; ++i)
+    {
+        float value = 0.0f;
+        const bool exists = automation.hasAny (i);
+        automationExists[static_cast<size_t> (i)].store (exists);
+        automationNow[static_cast<size_t> (i)].store ((exists && position >= 0.0 && automation.getAt (i, position, automationLoopSteps, value))
+                                                          ? value : std::numeric_limits<float>::quiet_NaN());
     }
 }
 
@@ -550,33 +622,47 @@ void FavKicksProcessor::setParamTouched (int param, bool isTouched)
 
 bool FavKicksProcessor::hasAutomation (int param) const
 {
-    return automation.hasAny (param);
+    return param >= 0 && param < NoteLocks::numParams && automationExists[static_cast<size_t> (param)].load();
 }
 
 bool FavKicksProcessor::getAutomatedValueNow (int param, float& value) const
 {
-    const double position = playheadPosition.load();
-    if (position < 0.0)
+    if (param < 0 || param >= NoteLocks::numParams)
         return false;
 
-    return automation.get (param, Automation::pointAt (position, getSequenceLength()), value);
+    const float now = automationNow[static_cast<size_t> (param)].load();
+    if (std::isnan (now))
+        return false;
+
+    value = now;
+    return true;
 }
 
 void FavKicksProcessor::clearAutomation (int param)
 {
+    if (param < 0 || param >= NoteLocks::numParams)
+        return;
+
+    const juce::SpinLock::ScopedLockType lock (automation.getLock());
     automation.clear (param);
+    automationExists[static_cast<size_t> (param)].store (false);
+    automationNow[static_cast<size_t> (param)].store (std::numeric_limits<float>::quiet_NaN());
 }
 
 void FavKicksProcessor::clearAllAutomation()
 {
-    automation.clearAll();
+    for (int i = 0; i < NoteLocks::numParams; ++i)
+        clearAutomation (i);
 }
 
 void FavKicksProcessor::syncAutomationLength()
 {
     const int length = getSequenceLength();
     if (length > lastSequenceLength)
+    {
+        const juce::SpinLock::ScopedLockType lock (automation.getLock());
         automation.extend (lastSequenceLength, length);
+    }
     lastSequenceLength = length;
 }
 
@@ -1204,7 +1290,10 @@ void FavKicksProcessor::getStateInformation (juce::MemoryBlock& destData)
     juce::ValueTree sequence (kSequenceType);
     sequence.setProperty (kPatternProperty, static_cast<juce::int64> (stepPattern.load()), nullptr);
     sequence.appendChild (stepLocks.toValueTree(), nullptr);
-    sequence.appendChild (automation.toValueTree(), nullptr);
+    {
+        const juce::SpinLock::ScopedLockType lock (automation.getLock());
+        sequence.appendChild (automation.toValueTree(), nullptr);
+    }
     state.appendChild (sequence, nullptr);
 
     if (auto xml = state.createXml())
@@ -1228,7 +1317,12 @@ void FavKicksProcessor::setStateInformation (const void* data, int sizeInBytes)
     const auto sequence = state.getChildWithName (kSequenceType);
     stepPattern.store (static_cast<std::uint64_t> (static_cast<juce::int64> (sequence.getProperty (kPatternProperty, 0x1111))));
     stepLocks = NoteLocks::fromValueTree (sequence.getChildWithName (NoteLocks::treeType));
-    automation.loadFrom (sequence.getChildWithName (Automation::treeType));
+    {
+        const juce::SpinLock::ScopedLockType lock (automation.getLock());
+        automation.loadFrom (sequence.getChildWithName (Automation::treeType));
+        for (int i = 0; i < NoteLocks::numParams; ++i)
+            automationExists[static_cast<size_t> (i)].store (automation.hasAny (i));
+    }
     if (sequence.isValid())
         state.removeChild (sequence, nullptr);
 

@@ -121,6 +121,7 @@ private:
     float toneCutoffHz = 20000.0f;    // Current tone cutoff, gliding to toneCutoffTarget
     float toneCutoffTarget = 20000.0f;
     float filterCutoffTarget = 20000.0f;   // filterCutoffHz glides to it
+    float filterResonanceTarget = 0.0f;    // filterResonance glides to it
     int toneUpdateCounter = 0;
     float velocityGain = 1.0f;
     const KickModelSpec* voiceSpec = nullptr;

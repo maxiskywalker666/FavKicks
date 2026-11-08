@@ -141,6 +141,7 @@ private:
     void startNote (int note, float velocity, const KickControls& baseControls, int step = -1, double automationPosition = -1.0);
     void updateLiveTimbre (const KickControls& baseControls, int samplePosition);
     void recordAutomation (int numSamples);
+    void publishAutomationForEditor();
     void applyAutomation (SoundValues& values, double position) const;   // Recorded values of the controls not being touched
     double automationPositionAt (int samplePosition) const;              // In steps; -1 when the sequencer is not running
     void assignSamples (KickControls& controls, const std::shared_ptr<const KickSample>& sampleA,
@@ -202,6 +203,21 @@ private:
     bool sequencerRunningNow = false;          // Audio thread, this block
     int automationLoopSteps = 16;              // Audio thread, this block
     std::atomic<double> playheadPosition { -1.0 };   // In steps, for the editor (-1: stopped)
+    bool automationAvailable = false;          // Audio thread: automation lock held this block
+
+    // One recording pass per control (audio thread)
+    struct RecordPass
+    {
+        bool active = false;
+        float lastValue = 0.0f;
+        double lastChange = 0.0;      // Absolute positions, in steps
+        double previousBlock = 0.0;
+    };
+    std::array<RecordPass, NoteLocks::numParams> recordPasses {};
+
+    // For the editor, written by the audio thread
+    std::array<std::atomic<bool>, NoteLocks::numParams> automationExists {};
+    std::array<std::atomic<float>, NoteLocks::numParams> automationNow {};
     int lastSequenceLength = 16;               // Message thread, see syncAutomationLength
     double currentSampleRate = 44100.0;
 

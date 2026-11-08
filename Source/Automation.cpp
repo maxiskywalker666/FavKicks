@@ -1,121 +1,124 @@
 #include "Automation.h"
 
+#include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace
 {
-    const float kEmpty = std::numeric_limits<float>::quiet_NaN();
     const juce::Identifier kParamType ("Param");
     const juce::Identifier kIdProperty ("id");
-    const juce::Identifier kPointsProperty ("points");   // "index:value index:value ..."
+    const juce::Identifier kPointsProperty ("points");   // "position:value position:value ..."
 }
 
 const juce::Identifier Automation::treeType ("Automation");
 
 Automation::Automation()
-    : points (std::make_unique<std::array<std::atomic<float>, static_cast<size_t> (kNumParams * kMaxPoints)>>())
+    : lanes (std::make_unique<std::array<Lane, kNumParams>>())
 {
-    clearAll();
 }
 
-int Automation::pointAt (double positionInSteps, int loopSteps)
+juce::SpinLock& Automation::getLock()
 {
-    const double loop = static_cast<double> (juce::jlimit (1, kMaxSteps, loopSteps));
-    double wrapped = std::fmod (positionInSteps, loop);
-    if (wrapped < 0.0)
-        wrapped += loop;
-    return juce::jlimit (0, kMaxPoints - 1, static_cast<int> (wrapped * kPointsPerStep));
+    return lock;
 }
 
-bool Automation::isValid (int param, int point)
+bool Automation::isValid (int param)
 {
-    return param >= 0 && param < kNumParams && point >= 0 && point < kMaxPoints;
+    return param >= 0 && param < kNumParams;
 }
 
-std::atomic<float>& Automation::at (int param, int point)
+int Automation::countBefore (const Lane& lane, double position) const
 {
-    return (*points)[static_cast<size_t> (param * kMaxPoints + point)];
-}
-
-const std::atomic<float>& Automation::at (int param, int point) const
-{
-    return (*points)[static_cast<size_t> (param * kMaxPoints + point)];
-}
-
-bool Automation::has (int param, int point) const
-{
-    return isValid (param, point) && ! std::isnan (at (param, point).load (std::memory_order_relaxed));
-}
-
-float Automation::get (int param, int point) const
-{
-    return isValid (param, point) ? at (param, point).load (std::memory_order_relaxed) : 0.0f;
-}
-
-bool Automation::get (int param, int point, float& value) const
-{
-    if (! isValid (param, point))
-        return false;
-
-    const float stored = at (param, point).load (std::memory_order_relaxed);
-    if (std::isnan (stored))
-        return false;
-
-    value = stored;
-    return true;
-}
-
-void Automation::write (int param, int point, float value)
-{
-    if (isValid (param, point))
-        at (param, point).store (value, std::memory_order_relaxed);
-}
-
-bool Automation::getAt (int param, double positionInSteps, int loopSteps, float& value) const
-{
-    const int loop = juce::jlimit (1, kMaxSteps, loopSteps);
-    const double loopPoints = static_cast<double> (loop * kPointsPerStep);
-    double position = std::fmod (positionInSteps * kPointsPerStep, loopPoints);
-    if (position < 0.0)
-        position += loopPoints;
-
-    const int point = juce::jlimit (0, kMaxPoints - 1, static_cast<int> (position));
-    float current = 0.0f;
-    if (! get (param, point, current))
-        return false;
-
-    float next = 0.0f;
-    const int nextPoint = (point + 1) % (loop * kPointsPerStep);
-    const auto fraction = static_cast<float> (position - static_cast<double> (point));
-    value = get (param, nextPoint, next) ? current + (next - current) * fraction : current;
-    return true;
+    const auto* begin = lane.points.data();
+    const auto* found = std::lower_bound (begin, begin + lane.count, position,
+                                          [] (const Point& point, double p) { return static_cast<double> (point.position) < p; });
+    return static_cast<int> (found - begin);
 }
 
 bool Automation::hasAny (int param) const
 {
-    if (param < 0 || param >= kNumParams)
+    return isValid (param) && (*lanes)[static_cast<size_t> (param)].count > 0;
+}
+
+bool Automation::getAt (int param, double positionInSteps, int loopSteps, float& value) const
+{
+    if (! isValid (param))
         return false;
 
-    for (int point = 0; point < kMaxPoints; ++point)
-        if (has (param, point))
-            return true;
-    return false;
+    const auto& lane = (*lanes)[static_cast<size_t> (param)];
+    const double loop = static_cast<double> (juce::jlimit (1, kMaxSteps, loopSteps));
+    const int count = countBefore (lane, loop);   // Breakpoints past the loop end are ignored
+    if (count == 0)
+        return false;
+
+    double position = std::fmod (positionInSteps, loop);
+    if (position < 0.0)
+        position += loop;
+
+    // Breakpoints around the position, wrapping around the loop
+    const int next = countBefore (lane, position);
+    const auto& after = lane.points[static_cast<size_t> (next < count ? next : 0)];
+    const auto& before = lane.points[static_cast<size_t> (next > 0 ? next - 1 : count - 1)];
+
+    double beforePos = before.position;
+    double afterPos = after.position;
+    if (beforePos > position)
+        beforePos -= loop;
+    if (afterPos < position || (next >= count))
+        afterPos += loop;
+
+    const double span = afterPos - beforePos;
+    if (span <= 1.0e-9)
+    {
+        value = after.value;
+        return true;
+    }
+
+    const auto fraction = static_cast<float> ((position - beforePos) / span);
+    value = before.value + (after.value - before.value) * fraction;
+    return true;
+}
+
+void Automation::erase (int param, double from, double to)
+{
+    if (! isValid (param) || to <= from)
+        return;
+
+    auto& lane = (*lanes)[static_cast<size_t> (param)];
+    const int first = countBefore (lane, from);
+    const int last = countBefore (lane, to);
+    if (last <= first)
+        return;
+
+    std::move (lane.points.begin() + last, lane.points.begin() + lane.count, lane.points.begin() + first);
+    lane.count -= last - first;
+}
+
+void Automation::add (int param, double positionInSteps, float value)
+{
+    if (! isValid (param))
+        return;
+
+    auto& lane = (*lanes)[static_cast<size_t> (param)];
+    if (lane.count >= kMaxPointsPerParam)
+        return;
+
+    const int index = countBefore (lane, positionInSteps);
+    std::move_backward (lane.points.begin() + index, lane.points.begin() + lane.count, lane.points.begin() + lane.count + 1);
+    lane.points[static_cast<size_t> (index)] = { static_cast<float> (positionInSteps), value };
+    ++lane.count;
 }
 
 void Automation::clear (int param)
 {
-    if (param < 0 || param >= kNumParams)
-        return;
-
-    for (int point = 0; point < kMaxPoints; ++point)
-        at (param, point).store (kEmpty, std::memory_order_relaxed);
+    if (isValid (param))
+        (*lanes)[static_cast<size_t> (param)].count = 0;
 }
 
 void Automation::clearAll()
 {
-    for (int param = 0; param < kNumParams; ++param)
-        clear (param);
+    for (auto& lane : *lanes)
+        lane.count = 0;
 }
 
 void Automation::extend (int oldSteps, int newSteps)
@@ -125,11 +128,23 @@ void Automation::extend (int oldSteps, int newSteps)
     if (newSteps <= oldSteps)
         return;
 
-    const int oldPoints = oldSteps * kPointsPerStep;
-    const int newPoints = newSteps * kPointsPerStep;
     for (int param = 0; param < kNumParams; ++param)
-        for (int point = oldPoints; point < newPoints; ++point)
-            at (param, point).store (at (param, point % oldPoints).load (std::memory_order_relaxed), std::memory_order_relaxed);
+    {
+        auto& lane = (*lanes)[static_cast<size_t> (param)];
+        erase (param, static_cast<double> (oldSteps), static_cast<double> (kMaxSteps) + 1.0);
+        const int count = lane.count;   // The breakpoints of the old loop
+
+        for (int copy = 1; copy * oldSteps < newSteps; ++copy)
+        {
+            const double offset = static_cast<double> (copy * oldSteps);
+            for (int i = 0; i < count; ++i)
+            {
+                const double position = static_cast<double> (lane.points[static_cast<size_t> (i)].position) + offset;
+                if (position < static_cast<double> (newSteps))
+                    add (param, position, lane.points[static_cast<size_t> (i)].value);
+            }
+        }
+    }
 }
 
 juce::ValueTree Automation::toValueTree() const
@@ -137,16 +152,16 @@ juce::ValueTree Automation::toValueTree() const
     juce::ValueTree tree (treeType);
     for (int param = 0; param < kNumParams; ++param)
     {
-        juce::String text;
-        for (int point = 0; point < kMaxPoints; ++point)
-        {
-            float value = 0.0f;
-            if (get (param, point, value))
-                text << point << ':' << juce::String (value, 6) << ' ';
-        }
-
-        if (text.isEmpty())
+        const auto& lane = (*lanes)[static_cast<size_t> (param)];
+        if (lane.count == 0)
             continue;
+
+        juce::String text;
+        for (int i = 0; i < lane.count; ++i)
+        {
+            const auto& point = lane.points[static_cast<size_t> (i)];
+            text << juce::String (point.position, 5) << ':' << juce::String (point.value, 6) << ' ';
+        }
 
         juce::ValueTree child (kParamType);
         child.setProperty (kIdProperty, juce::String (NoteLocks::getParamId (param)), nullptr);
@@ -170,9 +185,7 @@ void Automation::loadFrom (const juce::ValueTree& tree)
 
         const auto entries = juce::StringArray::fromTokens (child.getProperty (kPointsProperty).toString(), " ", "");
         for (const auto& entry : entries)
-        {
-            const int point = entry.upToFirstOccurrenceOf (":", false, false).getIntValue();
-            write (param, point, entry.fromFirstOccurrenceOf (":", false, false).getFloatValue());
-        }
+            add (param, entry.upToFirstOccurrenceOf (":", false, false).getDoubleValue(),
+                 entry.fromFirstOccurrenceOf (":", false, false).getFloatValue());
     }
 }
