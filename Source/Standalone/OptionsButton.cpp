@@ -4,9 +4,7 @@
 
 namespace
 {
-    constexpr float kIconWidth = 12.0f;
-    constexpr float kIconGap = 6.0f;
-    constexpr float kFontSize = 13.0f;
+    constexpr float kFontSize = 16.0f;
 }
 
 OptionsButton::OptionsButton()
@@ -18,7 +16,7 @@ OptionsButton::OptionsButton()
 
 int OptionsButton::getIdealWidth() const
 {
-    return juce::roundToInt (kIconWidth + kIconGap + juce::TextLayout::getStringWidth (Theme::labelFont (kFontSize), "OPTIONS")) + 2;
+    return juce::roundToInt (juce::TextLayout::getStringWidth (Theme::labelFont (kFontSize), "OPTIONS")) + 2;
 }
 
 void OptionsButton::paintButton (juce::Graphics& g, bool isMouseOverButton, bool isButtonDown)
@@ -28,12 +26,6 @@ void OptionsButton::paintButton (juce::Graphics& g, bool isMouseOverButton, bool
                       : isMouseOverButton ? Theme::headerText
                                           : Theme::headerSubText;
     g.setColour (colour);
-
-    // Burger: three short lines on the left of the word
-    const float centreY = bounds.getCentreY();
-    for (int i = -1; i <= 1; ++i)
-        g.fillRoundedRectangle (juce::Rectangle<float> (bounds.getX(), centreY + static_cast<float> (i) * 4.0f - 0.75f, kIconWidth, 1.5f), 0.75f);
-
     g.setFont (Theme::labelFont (kFontSize));
-    g.drawText ("OPTIONS", bounds.withTrimmedLeft (kIconWidth + kIconGap), juce::Justification::centredLeft, false);
+    g.drawText ("OPTIONS", bounds, juce::Justification::centredLeft, false);
 }
