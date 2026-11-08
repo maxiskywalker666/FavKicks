@@ -18,19 +18,17 @@ void ModelKeyButton::paintButton (juce::Graphics& g, bool isMouseOverButton, boo
     const auto led = juce::Rectangle<float> (static_cast<float> (kLedSize), static_cast<float> (kLedSize))
                          .withCentre (ledArea.getCentre());
     const bool lit = getToggleState();
+    const bool secondary = secondaryLit && ! lit;
+    const auto ledColour = lit ? Theme::ledOn : (secondary ? Theme::displayText : Theme::ledOff);
 
-    if (! showsLed)
+    if (showsLed && (lit || secondary))
     {
-        // No LED: nothing to draw above the key
-    }
-    else if (lit)
-    {
-        g.setColour (Theme::ledOn.withAlpha (0.3f));
+        g.setColour (ledColour.withAlpha (0.3f));
         g.fillEllipse (led.expanded (static_cast<float> (kLedGlow)));
     }
     if (showsLed)
     {
-        g.setColour (lit ? Theme::ledOn : Theme::ledOff);
+        g.setColour (ledColour);
         g.fillEllipse (led);
     }
 
@@ -76,6 +74,15 @@ void ModelKeyButton::mouseDown (const juce::MouseEvent& e)
 void ModelKeyButton::setShowsLed (bool shouldShow)
 {
     showsLed = shouldShow;
+    repaint();
+}
+
+void ModelKeyButton::setSecondaryLit (bool isLit)
+{
+    if (secondaryLit == isLit)
+        return;
+
+    secondaryLit = isLit;
     repaint();
 }
 

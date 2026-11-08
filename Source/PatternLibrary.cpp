@@ -16,6 +16,52 @@ namespace
     const juce::Identifier kAutomationType ("Automation");
 }
 
+const juce::Identifier KickChanges::treeType ("KickChanges");
+
+namespace
+{
+    const juce::Identifier kChangeType ("Change");
+    const juce::Identifier kStepProperty ("step");
+    const juce::Identifier kDefaultProperty ("default");
+    const juce::Identifier kModelProperty ("model");
+    const juce::Identifier kKickProperty ("kick");
+}
+
+juce::ValueTree KickChanges::toValueTree (const std::vector<KickChange>& changes)
+{
+    juce::ValueTree tree (treeType);
+    for (const auto& change : changes)
+    {
+        juce::ValueTree child (kChangeType);
+        child.setProperty (kStepProperty, change.step, nullptr);
+        child.setProperty (kDefaultProperty, change.isDefault, nullptr);
+        child.setProperty (kModelProperty, change.model, nullptr);
+        child.setProperty (kKickProperty, change.kickId, nullptr);
+        tree.appendChild (child, nullptr);
+    }
+    return tree;
+}
+
+std::vector<KickChange> KickChanges::fromValueTree (const juce::ValueTree& tree)
+{
+    std::vector<KickChange> changes;
+    for (const auto& child : tree)
+    {
+        if (! child.hasType (kChangeType))
+            continue;
+
+        KickChange change;
+        change.step = juce::jlimit (0, 63, static_cast<int> (child.getProperty (kStepProperty, 0)));
+        change.isDefault = static_cast<bool> (child.getProperty (kDefaultProperty, false));
+        change.model = static_cast<int> (child.getProperty (kModelProperty, 0));
+        change.kickId = child.getProperty (kKickProperty).toString();
+        changes.push_back (change);
+    }
+
+    std::sort (changes.begin(), changes.end(), [] (const KickChange& a, const KickChange& b) { return a.step < b.step; });
+    return changes;
+}
+
 juce::ValueTree PatternData::toValueTree (const juce::Identifier& type) const
 {
     juce::ValueTree tree (type);
@@ -36,6 +82,7 @@ juce::ValueTree PatternData::toValueTree (const juce::Identifier& type) const
     if (automation.isValid())
         tree.appendChild (automation.createCopy(), nullptr);
 
+    tree.appendChild (KickChanges::toValueTree (kickChanges), nullptr);
     return tree;
 }
 
@@ -53,6 +100,7 @@ PatternData PatternData::fromValueTree (const juce::ValueTree& tree)
     if (automation.isValid())
         data.automation = automation.createCopy();
 
+    data.kickChanges = KickChanges::fromValueTree (tree.getChildWithName (KickChanges::treeType));
     return data;
 }
 

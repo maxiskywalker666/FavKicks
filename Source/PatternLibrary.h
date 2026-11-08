@@ -7,8 +7,26 @@
 #include <cstdint>
 #include <vector>
 
+// A kick change recorded in a pattern: from this step on, the notes play another kick
+// (a model key, or a saved kick by id), or go back to the default kick.
+struct KickChange
+{
+    int step = 0;
+    bool isDefault = false;
+    int model = 0;
+    juce::String kickId;   // Empty: the model key's kick
+};
+
+namespace KickChanges
+{
+    juce::ValueTree toValueTree (const std::vector<KickChange>& changes);
+    std::vector<KickChange> fromValueTree (const juce::ValueTree& tree);
+    extern const juce::Identifier treeType;
+}
+
 // Everything a sequencer pattern holds: steps, length, shuffle, the P-LOCK mode with the
-// note locks, the step locks and the recorded automation (kept as its value tree).
+// note locks, the step locks, the recorded automation (kept as its value tree) and the
+// recorded kick changes.
 struct PatternData
 {
     std::uint64_t steps = 0x1111u;   // Kick on every beat
@@ -18,6 +36,7 @@ struct PatternData
     NoteLocks noteLocks;
     NoteLocks stepLocks;
     juce::ValueTree automation;
+    std::vector<KickChange> kickChanges;
 
     juce::ValueTree toValueTree (const juce::Identifier& type) const;
     static PatternData fromValueTree (const juce::ValueTree& tree);

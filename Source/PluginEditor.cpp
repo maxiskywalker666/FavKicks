@@ -174,6 +174,7 @@ namespace
     const juce::Colour* const kUserKeyColours[] = { &Theme::keyYellow, &Theme::keyCream, &Theme::keyRed, &Theme::keyOrange };
 
     constexpr int kPatternKeyWidth = 76;
+    constexpr int kVisualizerWidth = 260;
     constexpr int kSeqDarkRule = 3;   // Red stripe on top of the sequencer module
 }
 
@@ -277,6 +278,7 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     recordButton.setToggleState (kickProcessor.isRecordArmed(), juce::dontSendNotification);
     recordButton.onClick = [this] { kickProcessor.setRecordArmed (recordButton.getToggleState()); };
+    recordButton.setTooltip ("Record: while the sequencer plays, moved knobs and chosen kicks are recorded into the pattern. Right-click to clear");
     recordButton.onPopupMenu = [this]
     {
         juce::PopupMenu menu;
@@ -284,6 +286,11 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
         {
             kickProcessor.clearAllAutomation();
             refreshAutomationDisplay();
+        });
+        menu.addItem ("Clear kick changes", kickProcessor.hasKickChanges(), false, [this]
+        {
+            kickProcessor.clearKickChanges();
+            refreshKeyStates();
         });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (recordButton));
     };
@@ -643,6 +650,13 @@ void FavKicksEditor::setUpModelKeys()
                 return;
             }
 
+            // Recording while playing: the pattern records a kick change instead.
+            if (kickProcessor.isRecordArmed() && kickProcessor.recordKickChange (i, FavKicksProcessor::kScratchKick))
+            {
+                refreshKeyStates();
+                return;
+            }
+
             kickProcessor.selectScratchKick (i);
             onKickChanged();
         };
@@ -860,6 +874,12 @@ void FavKicksEditor::rebuildKickKeys()
                 return;
             }
 
+            if (kickProcessor.isRecordArmed() && kickProcessor.recordKickChange (-1, i))
+            {
+                refreshKeyStates();
+                return;
+            }
+
             kickProcessor.selectSavedKick (i);
             onKickChanged();
         };
@@ -874,9 +894,19 @@ void FavKicksEditor::rebuildKickKeys()
 void FavKicksEditor::refreshKeyStates()
 {
     const int shownKick = getShownKick();
+
+    // Orange LED: the kick a recorded kick change of the pattern plays now
+    int changeModel = -1;
+    int changeKick = FavKicksProcessor::kScratchKick;
+    const bool changed = kickProcessor.getKickChangeNow (changeModel, changeKick);
+    for (int i = 0; i < kNumModels; ++i)
+        if (modelKeys[static_cast<size_t> (i)] != nullptr)
+            modelKeys[static_cast<size_t> (i)]->setSecondaryLit (changed && changeKick == FavKicksProcessor::kScratchKick && changeModel == i);
+
     for (size_t i = 0; i < kickKeys.size(); ++i)
     {
         kickKeys[i]->setToggleState (static_cast<int> (i) == shownKick, juce::dontSendNotification);
+        kickKeys[i]->setSecondaryLit (changed && changeKick == static_cast<int> (i));
         kickKeys[i]->setModified (kickProcessor.isSavedKickModified (static_cast<int> (i)));
     }
 
@@ -1531,8 +1561,10 @@ void FavKicksEditor::resized()
 
     const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "FAVKICKS"));
     const int subtitleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::labelFont (16.0f), "RHYTHM KICK GENERATOR"));
-    const int visualizerX = kMargin + titleWidth + 14 + subtitleWidth + 18;
-    arcVisualizer.setBounds (visualizerX, 14, juce::jmax (40, hitButton.getX() - 18 - visualizerX), 36);
+    // Visualizer: a fixed width against HIT
+    const int visualizerLeftLimit = kMargin + titleWidth + 14 + subtitleWidth + 18;
+    const int visualizerWidth = juce::jmin (kVisualizerWidth, hitButton.getX() - 18 - visualizerLeftLimit);
+    arcVisualizer.setBounds (hitButton.getX() - 18 - visualizerWidth, 14, juce::jmax (40, visualizerWidth), 36);
 
     // Kick row (scrollable), well and knobs; then the sequencer module
     layoutKeys();

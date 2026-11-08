@@ -146,6 +146,15 @@ public:
     void renameSavedPattern (int index, const juce::String& newName);
     void deleteSavedPattern (int index);
 
+    // Kick changes (message thread), part of the pattern: with record armed while the
+    // sequencer plays, choosing a kick records it at the nearest step instead of changing
+    // the default kick. Choosing the default kick records a return to it. From a change on,
+    // the notes play that kick, with its own settings (automation and locks apply on top).
+    bool recordKickChange (int model, int savedIndex);   // False when the sequencer is not playing
+    void clearKickChanges();
+    bool hasKickChanges() const;
+    bool getKickChangeNow (int& model, int& savedIndex) const;   // The pattern's kick under the playhead, if not the default
+
     // Locks (message thread), part of the pattern. A key is a MIDI note (0..127, P-LOCK)
     // or a sequencer step (kStepKeyBase + step).
     static constexpr int kStepKeyBase = NoteLocks::kNumNotes;
@@ -344,6 +353,23 @@ private:
     };
 
     std::shared_ptr<const PublishedLocks> makePublished (const NoteLocks& locks) const;
+    bool resolveKick (int model, const juce::String& kickId, const KickSettings& live, NoteSource& source) const;
+
+    // Kick changes: edited on the message thread, published resolved like the note locks
+    struct PublishedKickLane
+    {
+        int count = 0;
+        std::array<KickChange, Automation::kMaxSteps> changes;
+        std::array<NoteSource, Automation::kMaxSteps> sources;   // model -1: the default kick
+    };
+
+    std::vector<KickChange> kickChanges;
+    std::shared_ptr<const PublishedKickLane> publishedKickLane;
+    std::shared_ptr<const PublishedKickLane> audioThreadKickLane;
+    std::vector<std::shared_ptr<const PublishedKickLane>> retainedKickLanes;
+    std::shared_ptr<const PublishedKickLane> makePublishedKickLane() const;
+    static int findKickChange (const KickChange* changes, int count, double position, int loopSteps);   // Index, or -1
+    void extendKickChanges (int oldSteps, int newSteps);
 
     // Note locks: edited on the message thread, published as immutable copies under
     // noteLockLock; the audio thread takes them with a try-lock. retainedNoteLocks keeps

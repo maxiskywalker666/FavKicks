@@ -19,6 +19,9 @@ public:
     // Keys without LED (the "+ save" key) keep the LED space empty to stay aligned.
     void setShowsLed (bool shouldShow);
 
+    // Second LED state, in orange: the kick a pattern's recorded change plays now.
+    void setSecondaryLit (bool isLit);
+
     // Unsaved changes: a small dot in the key's corner.
     void setModified (bool isModified);
 
@@ -36,5 +39,6 @@ private:
     juce::Colour keyColour;
     bool showsLed = true;
     bool modified = false;
+    bool secondaryLit = false;
     float textHeight = 19.0f;
 };
