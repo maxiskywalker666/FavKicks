@@ -387,13 +387,18 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     scratchPatternKey = std::make_unique<ModelKeyButton> ("Pattern", Theme::keyCream);
     scratchPatternKey->setButtonText ("Pattern");
     scratchPatternKey->setTextHeight (17.0f);
-    scratchPatternKey->setTooltip ("Unsaved pattern. While playing, a pattern starts at the end of the loop");
+    scratchPatternKey->setTooltip ("Unsaved pattern. While playing, a pattern starts at the end of the loop (double-click: right away)");
     scratchPatternKey->onClick = [this]
     {
         kickProcessor.selectPattern (FavKicksProcessor::kScratchPattern);
         refreshPatternKeys();
     };
     scratchPatternKey->onPopupMenu = [this] { showPatternMenu (FavKicksProcessor::kScratchPattern); };
+    scratchPatternKey->onDoubleClick = [this]
+    {
+        kickProcessor.selectPatternNow (FavKicksProcessor::kScratchPattern);
+        refreshPatternKeys();
+    };
     patternHolder.addAndMakeVisible (*scratchPatternKey);
 
     savePatternKey = std::make_unique<ModelKeyButton> ("+ Save", Theme::headerSubText);
@@ -1119,6 +1124,11 @@ void FavKicksEditor::rebuildPatternKeys()
             refreshPatternKeys();
         };
         key->onPopupMenu = [this, i] { showPatternMenu (i); };
+        key->onDoubleClick = [this, i]
+        {
+            kickProcessor.selectPatternNow (i);   // Double-click: right away, without waiting for the loop end
+            refreshPatternKeys();
+        };
         patternHolder.addAndMakeVisible (*key);
         patternKeys.push_back (std::move (key));
     }

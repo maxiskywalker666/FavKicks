@@ -1,12 +1,13 @@
 #include "StandaloneWindow.h"
 
+#include "AudioSettingsWindow.h"
 #include "NativeWindow.h"
 #include "../UI/FavKicksLookAndFeel.h"
 #include "../UI/Theme.h"
 
 //==============================================================================
-StandaloneContent::StandaloneContent (juce::StandalonePluginHolder& pluginHolder)
-    : holder (pluginHolder)
+StandaloneContent::StandaloneContent (PluginInstance& pluginInstance)
+    : instance (pluginInstance)
 {
     addAndMakeVisible (windowControls);
     windowControls.onClose = [this]
@@ -43,11 +44,12 @@ StandaloneContent::~StandaloneContent()
 
 void StandaloneContent::createEditor()
 {
-    if (holder.processor == nullptr)
+    auto* processor = instance.getProcessor();
+    if (processor == nullptr)
         return;
 
-    editor.reset (holder.processor->hasEditor() ? holder.processor->createEditorIfNeeded()
-                                                : new juce::GenericAudioProcessorEditor (*holder.processor));
+    editor.reset (processor->hasEditor() ? processor->createEditorIfNeeded()
+                                         : new juce::GenericAudioProcessorEditor (*processor));
     if (editor == nullptr)
         return;
 
@@ -62,8 +64,8 @@ void StandaloneContent::deleteEditor()
         return;
 
     editor->removeComponentListener (this);
-    if (holder.processor != nullptr)
-        holder.processor->editorBeingDeleted (editor.get());
+    if (auto* processor = instance.getProcessor())
+        processor->editorBeingDeleted (editor.get());
     editor = nullptr;
 }
 
@@ -140,10 +142,13 @@ void StandaloneContent::timerCallback()
 void StandaloneContent::showOptionsMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Audio/MIDI Settings...", [this] { holder.showAudioSettingsDialog(); });
+    menu.addItem ("Audio/MIDI Settings...", [this]
+    {
+        AudioSettingsWindow::show (instance.getDeviceManager(), instance.getNumOutputChannels());
+    });
     menu.addSeparator();
-    menu.addItem ("Save current state...", [this] { holder.askUserToSaveState(); });
-    menu.addItem ("Load a saved state...", [this] { holder.askUserToLoadState(); });
+    menu.addItem ("Save current state...", [this] { instance.askToSaveState(); });
+    menu.addItem ("Load a saved state...", [this] { instance.askToLoadState(); });
     menu.addSeparator();
     menu.addItem ("Reset to default state", [this] { resetToDefaultState(); });
 
@@ -152,61 +157,45 @@ void StandaloneContent::showOptionsMenu()
 
 void StandaloneContent::resetToDefaultState()
 {
-    holder.stopPlaying();
     deleteEditor();
-    holder.deletePlugin();
-
-    if (auto* props = holder.settings.get())
-        props->removeValue ("filterState");
-
-    holder.createPlugin();
+    instance.resetPlugin();
     createEditor();
     resized();
-    holder.startPlaying();
 }
 
 //==============================================================================
-StandaloneWindow::StandaloneWindow (const juce::String& title, juce::StandalonePluginHolder& pluginHolder)
+StandaloneWindow::StandaloneWindow (const juce::String& title, std::unique_ptr<PluginInstance> pluginInstance)
     : juce::DocumentWindow (title, Theme::header, juce::DocumentWindow::allButtons),
-      holder (pluginHolder)
+      instance (std::move (pluginInstance))
 {
     setUsingNativeTitleBar (true);
 
-    auto* content = new StandaloneContent (holder);
+    auto* content = new StandaloneContent (*instance);
     content->onCloseRequested = [this] { closeButtonPressed(); };
     setContentOwned (content, true);
     setResizable (false, false);
-
-    // Last position, or centred
-    const int x = holder.settings != nullptr ? holder.settings->getIntValue ("windowX", -100) : -100;
-    const int y = holder.settings != nullptr ? holder.settings->getIntValue ("windowY", -100) : -100;
-    if (x != -100 && y != -100)
-        setTopLeftPosition (x, y);
-    else
-        centreWithSize (getWidth(), getHeight());
-
+    centreWithSize (getWidth(), getHeight());
     setVisible (true);
 
     // Native window, but its title bar draws nothing: the title strip takes over.
     // The content view now covers the old title bar: size the window to the content again.
     NativeWindow::hideTitleBar (*this);
-    if (auto* content = dynamic_cast<StandaloneContent*> (getContentComponent()))
-        content->fitToEditor();
+    if (auto* standaloneContent = dynamic_cast<StandaloneContent*> (getContentComponent()))
+        standaloneContent->fitToEditor();
 }
 
 StandaloneWindow::~StandaloneWindow()
 {
-    if (auto* props = holder.settings.get())
-    {
-        props->setValue ("windowX", getX());
-        props->setValue ("windowY", getY());
-    }
-
-    clearContentComponent();
+    clearContentComponent();   // The editor goes before its plug-in
 }
 
 void StandaloneWindow::closeButtonPressed()
 {
-    holder.savePluginState();
-    juce::JUCEApplicationBase::quit();
+    if (onCloseRequested != nullptr)
+        onCloseRequested();
+}
+
+PluginInstance& StandaloneWindow::getPluginInstance()
+{
+    return *instance;
 }

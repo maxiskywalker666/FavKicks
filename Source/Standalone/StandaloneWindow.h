@@ -1,14 +1,13 @@
 #pragma once
 
 #include "OptionsButton.h"
+#include "PluginInstance.h"
 #include "WindowControls.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
-
-#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 
 #include <functional>
 #include <memory>
@@ -22,7 +21,7 @@ class StandaloneContent : public juce::Component,
 public:
     static constexpr int kTitleHeight = 22;
 
-    explicit StandaloneContent (juce::StandalonePluginHolder& pluginHolder);
+    explicit StandaloneContent (PluginInstance& pluginInstance);
     ~StandaloneContent() override;
 
     std::function<void()> onCloseRequested;
@@ -44,7 +43,7 @@ private:
     void showOptionsMenu();
     void resetToDefaultState();
 
-    juce::StandalonePluginHolder& holder;
+    PluginInstance& instance;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     WindowControls windowControls;
     OptionsButton optionsButton;
@@ -53,15 +52,19 @@ private:
 };
 
 // Native window whose title bar is hidden (LePlayer style): the title strip of
-// StandaloneContent replaces it.
+// StandaloneContent replaces it. Each window owns its FavKicks (plug-in and audio).
 class StandaloneWindow : public juce::DocumentWindow
 {
 public:
-    StandaloneWindow (const juce::String& title, juce::StandalonePluginHolder& pluginHolder);
+    StandaloneWindow (const juce::String& title, std::unique_ptr<PluginInstance> pluginInstance);
     ~StandaloneWindow() override;
 
+    // Called by the close button and the window's own close control
+    std::function<void()> onCloseRequested;
     void closeButtonPressed() override;
 
+    PluginInstance& getPluginInstance();
+
 private:
-    juce::StandalonePluginHolder& holder;
+    std::unique_ptr<PluginInstance> instance;   // Outlives the content (the editor)
 };

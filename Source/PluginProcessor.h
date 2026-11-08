@@ -140,6 +140,7 @@ public:
     int getActivePattern() const;
     int getQueuedPattern() const;   // kNoPattern when none waits for the loop end
     void selectPattern (int index);
+    void selectPatternNow (int index);   // Without waiting for the loop end, in step with the playhead
     int savePatternAs (const juce::String& name);
     bool saveActivePattern();
     void revertActivePattern();
@@ -269,6 +270,7 @@ private:
     std::atomic<std::uint64_t> stepPattern { 0x1111u };   // Kick on every beat
     std::atomic<int> currentStep { -1 };
     std::atomic<int> pendingOriginLoop { 0 };   // Next pattern starts after this loop length (0: none)
+    std::atomic<int> pendingOriginRebase { 0 };   // Pattern switched mid-loop: keep the step, counted from this loop length's start
     std::atomic<float>* seqLengthParam = nullptr;
     std::atomic<float>* seqShuffleParam = nullptr;
     int renderSequencer (int numSamples);

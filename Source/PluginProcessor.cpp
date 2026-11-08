@@ -605,6 +605,7 @@ int FavKicksProcessor::renderSequencer (int numSamples)
     {
         sequencerWasRunning = false;
         pendingOriginLoop.store (0);
+        pendingOriginRebase.store (0);
         currentStep.store (-1);
         playheadPosition.store (-1.0);
         return sequencer.stop (events, maxEvents);
@@ -620,6 +621,16 @@ int FavKicksProcessor::renderSequencer (int numSamples)
         const double start = freeRunning ? sequencer.getFreePosition() : hostPpq * 4.0;
         const auto origin = sequencer.getOrigin();
         const auto loops = static_cast<long long> (std::round ((start - static_cast<double> (origin)) / oldLoop));
+        sequencer.setOrigin (origin + loops * oldLoop);
+    }
+
+    // A pattern switched mid-loop carries on from the same step: its step 0 is the start
+    // of the loop that was playing.
+    if (const int oldLoop = pendingOriginRebase.exchange (0); oldLoop > 0)
+    {
+        const double start = freeRunning ? sequencer.getFreePosition() : hostPpq * 4.0;
+        const auto origin = sequencer.getOrigin();
+        const auto loops = static_cast<long long> (std::floor ((start - static_cast<double> (origin)) / oldLoop));
         sequencer.setOrigin (origin + loops * oldLoop);
     }
 
@@ -1426,6 +1437,26 @@ void FavKicksProcessor::selectPattern (int index)
     }
 
     queuedPattern = index;
+}
+
+void FavKicksProcessor::selectPatternNow (int index)
+{
+    if (index != kScratchPattern && (index < 0 || index >= patternLibrary.getNumPatterns()))
+        return;
+
+    if (playheadPosition.load() < 0.0)
+    {
+        selectPattern (index);
+        return;
+    }
+
+    // Playing: the new pattern takes over right away, from the step under the playhead.
+    if (index != activePattern)
+    {
+        pendingOriginRebase.store (juce::jmax (1, getSequenceLength()));
+        switchToPattern (index);
+    }
+    queuedPattern = kNoPattern;
 }
 
 int FavKicksProcessor::savePatternAs (const juce::String& name)

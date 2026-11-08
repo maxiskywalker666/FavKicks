@@ -71,6 +71,12 @@ void ModelKeyButton::mouseDown (const juce::MouseEvent& e)
     juce::Button::mouseDown (e);
 }
 
+void ModelKeyButton::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (onDoubleClick != nullptr && ! e.mods.isPopupMenu())
+        onDoubleClick();
+}
+
 void ModelKeyButton::setShowsLed (bool shouldShow)
 {
     showsLed = shouldShow;

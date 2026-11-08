@@ -117,7 +117,9 @@ if(TARGET FavKicks_Standalone)
         Source/Standalone/StandaloneApp.cpp
         Source/Standalone/StandaloneWindow.cpp
         Source/Standalone/WindowControls.cpp
-        Source/Standalone/OptionsButton.cpp)
+        Source/Standalone/OptionsButton.cpp
+        Source/Standalone/PluginInstance.cpp
+        Source/Standalone/AudioSettingsWindow.cpp)
 
     if(APPLE)
         target_sources(FavKicks_Standalone PRIVATE Source/Standalone/NativeWindow.mm)
