@@ -16,6 +16,16 @@ namespace
     constexpr int kFilterUpdateInterval = 4;       // Samples between filter coefficient updates
     constexpr float kLoopFadeMs = 1.0f;            // Fade at the end of each loop
     constexpr float kLevelSmoothing = 0.002f;      // Per-sample step of live level changes (about 10 ms)
+    constexpr float kDriveSmoothing = 0.002f;      // Same for drive
+    constexpr float kCutoffSmoothing = 0.03f;      // Per update (every 4 samples) for live cutoff changes
+    constexpr int kToneUpdateInterval = 4;
+
+    // One glide step of a cutoff towards its target, in octaves (even speed across the range)
+    float glideCutoff (float current, float target)
+    {
+        const float next = current * std::exp2 (std::log2 (target / current) * kCutoffSmoothing);
+        return std::abs (next - target) < 0.5f ? target : next;
+    }
 
     float dbToGain (float db)
     {
@@ -91,11 +101,15 @@ void KickVoice::trigger (const KickControls& controls, float velocity, int midiN
     toneEnabled = cutoff < std::min (maxFreqHz, kToneBypassHz);   // Fully open: bypass (keeps Sample transparent)
     toneFilter.setCutoff (cutoff, 0.707f);
     toneFilter.reset();
+    toneCutoffHz = cutoff;
+    toneCutoffTarget = cutoff;
 
     const float drive = std::clamp (spec.drive + controls.extraDrive, 0.0f, 1.0f);
     driveEnabled = drive > 0.0f;   // Zero drive must be fully transparent (Sample model)
     driveGain = 1.0f + drive * 8.0f;
     driveNormalise = 1.0f / std::tanh (driveGain);
+    driveGainTarget = driveGain;
+    driveNormaliseTarget = driveNormalise;
 
     lofiBits = spec.lofiBits;
     lofiLevels = (lofiBits > 0) ? std::pow (2.0f, static_cast<float> (lofiBits - 1)) : 0.0f;
@@ -112,6 +126,7 @@ void KickVoice::trigger (const KickControls& controls, float velocity, int midiN
     const bool isLowPass = type == MultiFilter::Type::LP2 || type == MultiFilter::Type::LP1;
     filterEnabled = ! (isLowPass && controls.filterCutoffHz >= kToneBypassHz && std::abs (controls.filterEnvAmount) < 1.0e-3f);
     filterCutoffHz = controls.filterCutoffHz;
+    filterCutoffTarget = filterCutoffHz;
     filterResonance = controls.filterResonance;
     filterEnvOctaves = controls.filterEnvAmount * kFilterEnvOctaves;
     filterUpdateCounter = 0;
@@ -280,18 +295,23 @@ void KickVoice::updateTimbre (const KickControls& live)
     if (isFree (TimbreLock::tone) && live.toneOctaves != currentToneOctaves)
     {
         currentToneOctaves = live.toneOctaves;
-        const float cutoff = spec.toneCutoffHz * std::pow (2.0f, currentToneOctaves);
-        toneEnabled = cutoff < std::min (maxFreqHz, kToneBypassHz);
-        toneFilter.setCutoff (cutoff, 0.707f);
+        toneCutoffTarget = spec.toneCutoffHz * std::pow (2.0f, currentToneOctaves);
+        toneEnabled = toneEnabled || toneCutoffTarget < std::min (maxFreqHz, kToneBypassHz);   // Never cut off mid-note
     }
 
     if (isFree (TimbreLock::drive) && live.extraDrive != currentExtraDrive)
     {
         currentExtraDrive = live.extraDrive;
         const float drive = std::clamp (spec.drive + currentExtraDrive, 0.0f, 1.0f);
-        driveEnabled = drive > 0.0f;
-        driveGain = 1.0f + drive * 8.0f;
-        driveNormalise = 1.0f / std::tanh (driveGain);
+        if (! driveEnabled && drive > 0.0f)
+        {
+            // Turning drive on mid-note: start from no drive (gain 1) and glide up.
+            driveEnabled = true;
+            driveGain = 1.0f;
+            driveNormalise = 1.0f / std::tanh (1.0f);
+        }
+        driveGainTarget = 1.0f + drive * 8.0f;
+        driveNormaliseTarget = 1.0f / std::tanh (driveGainTarget);
     }
 
     if (isFree (TimbreLock::compress) && live.compressAmount != currentCompress)
@@ -308,9 +328,9 @@ void KickVoice::updateTimbre (const KickControls& live)
 
     // Filter: the type stays the trigger's; cutoff, resonance and envelope depth follow.
     bool filterChanged = false;
-    if (isFree (TimbreLock::filterFreq) && live.filterCutoffHz != filterCutoffHz)
+    if (isFree (TimbreLock::filterFreq) && live.filterCutoffHz != filterCutoffTarget)
     {
-        filterCutoffHz = live.filterCutoffHz;
+        filterCutoffTarget = live.filterCutoffHz;   // filterCutoffHz glides to it
         filterChanged = true;
     }
     if (isFree (TimbreLock::filterReso) && live.filterResonance != filterResonance)
@@ -329,7 +349,8 @@ void KickVoice::updateTimbre (const KickControls& live)
         const auto type = static_cast<MultiFilter::Type> (std::clamp (currentFilterType, 0, static_cast<int> (MultiFilter::Type::Count) - 1));
         const bool isLowPass = type == MultiFilter::Type::LP2 || type == MultiFilter::Type::LP1;
         const bool wasEnabled = filterEnabled;
-        filterEnabled = ! (isLowPass && filterCutoffHz >= kToneBypassHz && std::abs (filterEnvOctaves) < 1.0e-3f * kFilterEnvOctaves);
+        filterEnabled = ! (isLowPass && filterCutoffTarget >= kToneBypassHz && filterCutoffHz >= kToneBypassHz
+                           && std::abs (filterEnvOctaves) < 1.0e-3f * kFilterEnvOctaves);
         if (filterEnabled && ! wasEnabled)
             filter.reset();
         filterUpdateCounter = 0;   // New coefficients on the next sample
@@ -479,12 +500,32 @@ float KickVoice::renderSample()
         clickEnv *= clickCoeff;
     }
 
-    // Tone, drive, lo-fi
+    // Tone, drive, lo-fi (live changes glide to their targets)
     if (toneEnabled)
+    {
+        if (toneCutoffHz != toneCutoffTarget && toneUpdateCounter-- <= 0)
+        {
+            toneUpdateCounter = kToneUpdateInterval - 1;
+            toneCutoffHz = glideCutoff (toneCutoffHz, toneCutoffTarget);
+            toneFilter.setCutoff (toneCutoffHz, 0.707f);
+        }
         x = toneFilter.process (x);
+    }
 
     if (driveEnabled)
+    {
+        if (driveGain != driveGainTarget)
+        {
+            driveGain += (driveGainTarget - driveGain) * kDriveSmoothing;
+            driveNormalise += (driveNormaliseTarget - driveNormalise) * kDriveSmoothing;
+            if (std::abs (driveGainTarget - driveGain) < 1.0e-4f)
+            {
+                driveGain = driveGainTarget;
+                driveNormalise = driveNormaliseTarget;
+            }
+        }
         x = std::tanh (driveGain * x) * driveNormalise;
+    }
 
     if (lofiBits > 0)
     {
@@ -505,6 +546,8 @@ float KickVoice::renderSample()
         if (filterUpdateCounter-- <= 0)
         {
             filterUpdateCounter = kFilterUpdateInterval - 1;
+            if (filterCutoffHz != filterCutoffTarget)
+                filterCutoffHz = glideCutoff (filterCutoffHz, filterCutoffTarget);
             filter.setCutoff (filterCutoffHz * std::exp2 (filterEnvOctaves * envelope), filterResonance);
         }
         x = filter.process (x);

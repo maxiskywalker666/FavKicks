@@ -22,6 +22,7 @@ private:
     float thresholdDb = 0.0f;
     float ratio = 1.0f;
     float makeupGain = 1.0f;
+    float makeupTarget = 1.0f;   // Live amount changes glide to it (no zipper noise)
     float clipKnee = 0.8f;
     float attackCoeff = 0.0f;
     float releaseCoeff = 0.0f;

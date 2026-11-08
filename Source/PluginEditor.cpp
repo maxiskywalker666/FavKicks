@@ -23,7 +23,7 @@ namespace
     constexpr int kKeyHeight = ModelKeyButton::kLedGlow + ModelKeyButton::kLedSize + ModelKeyButton::kLedGap + 44;
 
     constexpr int kKeysScrollBarHeight = 7;
-    constexpr int kBpmDisplayWidth = 76;   // Fits "128.00"
+    constexpr int kBpmDisplayWidth = 72;   // Fits "128.00"
     constexpr int kMaxUserKeyWidth = 160;
 
     constexpr int kWellY = 156;
@@ -370,7 +370,8 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     updateWellForModel (juce::roundToInt (state.getRawParameterValue (ParamIds::model)->load()));
 
     // Set last so every child (and each slider's text box) picks up the look and feel.
-    setLookAndFeel (&lookAndFeel);
+    juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel.get());
+    setLookAndFeel (&lookAndFeel.get());
 
     timerCallback();
     startTimerHz (30);   // Fast enough for the sequencer playhead and the P-LOCK note
@@ -426,6 +427,10 @@ FavKicksEditor::~FavKicksEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
+
+    // Last FavKicks editor closing: give JUCE its own default look back.
+    if (lookAndFeel.getReferenceCount() == 1 && &juce::LookAndFeel::getDefaultLookAndFeel() == &lookAndFeel.get())
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
 }
 
 void FavKicksEditor::updateTempoDisplay()
@@ -728,7 +733,7 @@ void FavKicksEditor::refreshKeyStates()
         userTabKeys[i]->setToggleState (isSampleTabActive (static_cast<int> (i)), juce::dontSendNotification);
 
     if (saveTabKey != nullptr)
-        saveTabKey->setVisible (! knobsEditLocks && isSampleTabActive (SampleTabs::kScratch) && kickProcessor.hasSampleLayer (0));
+        saveTabKey->setVisible (! knobsEditLocks && getShownModel() == static_cast<int> (KickModelId::Sample) && kickProcessor.hasSampleLayer (0));
 
     layoutKeys();
 }
@@ -766,7 +771,7 @@ void FavKicksEditor::layoutKeys()
 void FavKicksEditor::showTabMenu (int tabIndex)
 {
     juce::PopupMenu menu;
-    menu.setLookAndFeel (&lookAndFeel);
+    menu.setLookAndFeel (&lookAndFeel.get());
     menu.addSectionHeader (kickProcessor.getSavedTabName (tabIndex));
     menu.addItem ("Rename...", [this, tabIndex] { askNameAndRenameTab (tabIndex); });
     menu.addItem ("Delete tab...", [this, tabIndex] { askAndDeleteTab (tabIndex); });
@@ -780,10 +785,14 @@ void FavKicksEditor::askNameAndSaveTab()
     tabDialog = std::make_unique<juce::AlertWindow> ("Save as tab",
                                                      "Name of the new tab. It is kept in every FavKicks until you delete it.",
                                                      juce::MessageBoxIconType::NoIcon, this);
-    tabDialog->addTextEditor ("name", "Kick " + juce::String (kickProcessor.getNumSavedTabs() + 1), "Name");
+    // From a saved tab, the new tab is a copy of it.
+    const int activeTab = kickProcessor.getActiveSampleTab();
+    const auto defaultName = activeTab == SampleTabs::kScratch ? "Kick " + juce::String (kickProcessor.getNumSavedTabs() + 1)
+                                                               : kickProcessor.getSavedTabName (activeTab) + " 2";
+    tabDialog->addTextEditor ("name", defaultName, "Name");
     tabDialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
     tabDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    lookAndFeel.styleDialog (*tabDialog, "Save");
+    lookAndFeel->styleDialog (*tabDialog, "Save");
 
     tabDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this] (int result)
     {
@@ -815,7 +824,7 @@ void FavKicksEditor::askNameAndRenameTab (int tabIndex)
     tabDialog->addTextEditor ("name", kickProcessor.getSavedTabName (tabIndex), "Name");
     tabDialog->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
     tabDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    lookAndFeel.styleDialog (*tabDialog, "Rename");
+    lookAndFeel->styleDialog (*tabDialog, "Rename");
 
     tabDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this, tabIndex] (int result)
     {
@@ -837,7 +846,7 @@ void FavKicksEditor::askAndDeleteTab (int tabIndex)
         juce::MessageBoxIconType::NoIcon, this);
     tabDialog->addButton ("Delete", 1, juce::KeyPress (juce::KeyPress::returnKey));
     tabDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    lookAndFeel.styleDialog (*tabDialog, "Delete");
+    lookAndFeel->styleDialog (*tabDialog, "Delete");
 
     tabDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this, tabIndex] (int result)
     {
@@ -1157,11 +1166,12 @@ void FavKicksEditor::paint (juce::Graphics& g)
 void FavKicksEditor::resized()
 {
     // Header buttons, right aligned
-    hitButton.setBounds (kWidth - kMargin - 72, 10, 72, 44);
-    resetButton.setBounds (hitButton.getX() - 12 - 76, 14, 76, 36);
-    playButton.setBounds (resetButton.getX() - 12 - 72, 14, 72, 36);
-    recordButton.setBounds (playButton.getX() - 8 - 36, 14, 36, 36);
-    bpmSlider.setBounds (recordButton.getX() - 10 - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
+    // Compact transport, so the visualizer keeps its width
+    hitButton.setBounds (kWidth - kMargin - 60, 10, 60, 44);
+    resetButton.setBounds (hitButton.getX() - 8 - 64, 14, 64, 36);
+    playButton.setBounds (resetButton.getX() - 8 - 64, 14, 64, 36);
+    recordButton.setBounds (playButton.getX() - 6 - 34, 15, 34, 34);
+    bpmSlider.setBounds (recordButton.getX() - 8 - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
     bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, 20, 46, 24);
 
     // Visualizer fills the space between the subtitle and the "BPM" caption

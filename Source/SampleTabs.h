@@ -62,8 +62,9 @@ public:
     juce::ValueTree getLocks() const;
     void setLocks (const juce::ValueTree& newLocks);
 
-    // Saves the SAMPLE tab as a new tab, with the given note locks. Returns its index, or -1 on failure.
-    int saveScratchAs (const juce::String& name, const juce::ValueTree& locks);
+    // Saves the active tab (the SAMPLE tab, or a copy of a saved tab) as a new tab, with the
+    // given note locks. Returns its index, or -1 on failure.
+    int saveActiveAs (const juce::String& name, const juce::ValueTree& locks);
     void deleteSaved (int tabIndex);
     void renameSaved (int tabIndex, const juce::String& newName);
 

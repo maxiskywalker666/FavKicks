@@ -7,6 +7,8 @@
 
 namespace
 {
+    constexpr float kMakeupSmoothing = 0.002f;   // Per-sample glide of live makeup changes (about 10 ms)
+
     // The knob has two halves. 0 to 0.5: a classic punchy kick compressor, reaching
     // -18 dB / 4:1. 0.5 to 1: towards limiting, with a faster release, more makeup
     // and a harder clip, for a squashed, saturated techno kick.
@@ -76,12 +78,13 @@ void KickCompressor::setAmount (float amount)
     // Gain reduction a full-scale signal would get, partly given back as makeup.
     const float fullScaleReductionDb = -thresholdDb * (1.0f - 1.0f / ratio);
     const float makeupDb = std::min (setting.makeupFraction * fullScaleReductionDb, setting.maxMakeupDb);
-    makeupGain = std::pow (10.0f, makeupDb / 20.0f);
+    makeupTarget = std::pow (10.0f, makeupDb / 20.0f);
 }
 
 void KickCompressor::reset()
 {
     gainReductionDb = 0.0f;
+    makeupGain = makeupTarget;
 }
 
 float KickCompressor::process (float input)
@@ -107,6 +110,7 @@ float KickCompressor::process (float input)
     const float coeff = (targetReductionDb > gainReductionDb) ? attackCoeff : releaseCoeff;
     gainReductionDb = targetReductionDb + coeff * (gainReductionDb - targetReductionDb);
 
+    makeupGain += (makeupTarget - makeupGain) * kMakeupSmoothing;
     const float gain = std::pow (10.0f, -gainReductionDb / 20.0f) * makeupGain;
     return softClip (input * gain, clipKnee);
 }

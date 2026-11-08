@@ -91,7 +91,9 @@ private:
     FavKicksProcessor& kickProcessor;
 
     // Declared first so it outlives every component that uses it.
-    FavKicksLookAndFeel lookAndFeel;
+    // Shared by every FavKicks editor, and made JUCE's default look while one is open,
+    // so menus, sub-menus, dialogs and tooltips created anywhere get the FavKicks look.
+    juce::SharedResourcePointer<FavKicksLookAndFeel> lookAndFeel;
 
     std::array<std::unique_ptr<ModelKeyButton>, kNumModels> modelKeys;
     std::unique_ptr<juce::ParameterAttachment> modelAttachment;

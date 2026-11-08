@@ -268,32 +268,33 @@ void SampleTabs::setLocks (const juce::ValueTree& newLocks)
     writeTabInfo (tab);
 }
 
-int SampleTabs::saveScratchAs (const juce::String& name, const juce::ValueTree& locks)
+int SampleTabs::saveActiveAs (const juce::String& name, const juce::ValueTree& locks)
 {
-    if (scratch.layers[0] == nullptr)
+    const Tab source = activeTab();   // Copy: saved may grow below
+    if (source.layers[0] == nullptr)
         return -1;
 
     Tab tab;
     tab.id = juce::Uuid().toString();
     tab.name = name.trim().isNotEmpty() ? name.trim() : juce::String ("Kick");
     tab.createdMs = juce::Time::currentTimeMillis();
-    tab.blend = scratch.blend;
+    tab.blend = source.blend;
     tab.locks = locks.createCopy();
 
     for (int layer = 0; layer < kNumLayers; ++layer)
     {
         const auto index = static_cast<size_t> (layer);
-        if (scratch.layers[index] == nullptr)
+        if (source.layers[index] == nullptr)
             continue;
 
-        if (! storeLayer (tab, layer, *scratch.layers[index], scratch.layerNames[index]))
+        if (! storeLayer (tab, layer, *source.layers[index], source.layerNames[index]))
         {
             getTabsFolder().getChildFile (tab.id).deleteRecursively();
             return -1;
         }
 
-        tab.layers[index] = scratch.layers[index];
-        tab.layerNames[index] = scratch.layerNames[index];
+        tab.layers[index] = source.layers[index];
+        tab.layerNames[index] = source.layerNames[index];
     }
 
     writeTabInfo (tab);

@@ -739,8 +739,11 @@ void FavKicksProcessor::selectSampleTab (int tabIndex)
 
 int FavKicksProcessor::saveSampleTabAs (const juce::String& name)
 {
+    // The new tab copies the active one: its samples, blend and note locks.
     sampleTabs.setBlend (sampleBlendParam->load());
-    const int index = sampleTabs.saveScratchAs (name, sessionLocks.toValueTree());   // The new tab starts with the session's locks
+    flushTabLocks();
+    const auto& locks = sampleTabs.getActive() == SampleTabs::kScratch ? sessionLocks : tabLocks;
+    const int index = sampleTabs.saveActiveAs (name, locks.toValueTree());
     if (index >= 0)
         selectSampleTab (index);
     return index;

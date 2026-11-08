@@ -116,6 +116,12 @@ private:
 
     float outputGain = 1.0f;
     float outputGainTarget = 1.0f;    // Smoothed towards by outputGain
+    float driveGainTarget = 1.0f;     // Live drive changes glide (no zipper noise)
+    float driveNormaliseTarget = 1.0f;
+    float toneCutoffHz = 20000.0f;    // Current tone cutoff, gliding to toneCutoffTarget
+    float toneCutoffTarget = 20000.0f;
+    float filterCutoffTarget = 20000.0f;   // filterCutoffHz glides to it
+    int toneUpdateCounter = 0;
     float velocityGain = 1.0f;
     const KickModelSpec* voiceSpec = nullptr;
     std::uint32_t lockedTimbre = 0;
