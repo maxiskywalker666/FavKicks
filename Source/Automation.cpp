@@ -72,6 +72,26 @@ void Automation::write (int param, int point, float value)
         at (param, point).store (value, std::memory_order_relaxed);
 }
 
+bool Automation::getAt (int param, double positionInSteps, int loopSteps, float& value) const
+{
+    const int loop = juce::jlimit (1, kMaxSteps, loopSteps);
+    const double loopPoints = static_cast<double> (loop * kPointsPerStep);
+    double position = std::fmod (positionInSteps * kPointsPerStep, loopPoints);
+    if (position < 0.0)
+        position += loopPoints;
+
+    const int point = juce::jlimit (0, kMaxPoints - 1, static_cast<int> (position));
+    float current = 0.0f;
+    if (! get (param, point, current))
+        return false;
+
+    float next = 0.0f;
+    const int nextPoint = (point + 1) % (loop * kPointsPerStep);
+    const auto fraction = static_cast<float> (position - static_cast<double> (point));
+    value = get (param, nextPoint, next) ? current + (next - current) * fraction : current;
+    return true;
+}
+
 bool Automation::hasAny (int param) const
 {
     if (param < 0 || param >= kNumParams)

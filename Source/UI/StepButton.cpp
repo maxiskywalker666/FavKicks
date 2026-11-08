@@ -18,7 +18,7 @@ bool StepButton::State::operator!= (const State& other) const
 StepButton::StepButton (int stepNumber, juce::Colour keyColour)
     : number (stepNumber), colour (keyColour)
 {
-    setTooltip ("Step " + juce::String (number) + ": click to turn on or off, right-click to edit its locks");
+    setTooltip ("Step " + juce::String (number) + ": click or drag to turn on, right-click to turn off, Shift+click to edit its locks");
 }
 
 void StepButton::setState (const State& newState)
@@ -76,15 +76,23 @@ void StepButton::paint (juce::Graphics& g)
 
 void StepButton::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+    painting = false;
+    if (e.mods.isShiftDown() || e.mods.isAltDown())
     {
         if (onSelect != nullptr)
             onSelect();
+        return;
     }
-    else if (onToggle != nullptr)
-    {
-        onToggle();
-    }
+
+    painting = true;
+    if (onPaintStart != nullptr)
+        onPaintStart (! e.mods.isPopupMenu());
+}
+
+void StepButton::mouseDrag (const juce::MouseEvent& e)
+{
+    if (painting && onPaintDrag != nullptr && getParentComponent() != nullptr)
+        onPaintDrag (e.getEventRelativeTo (getParentComponent()).getPosition());
 }
 
 void StepButton::mouseEnter (const juce::MouseEvent&)

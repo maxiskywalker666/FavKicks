@@ -138,10 +138,11 @@ private:
 
     KickControls readControls();
     void applySoundValues (KickControls& controls, const SoundValues& values) const;
-    void startNote (int note, float velocity, const KickControls& baseControls, int step = -1, int automationPoint = -1);
+    void startNote (int note, float velocity, const KickControls& baseControls, int step = -1, double automationPosition = -1.0);
+    void updateLiveTimbre (const KickControls& baseControls, int samplePosition);
     void recordAutomation (int numSamples);
-    void applyAutomation (SoundValues& values, int point) const;   // Recorded values of the controls not being touched
-    int automationPointAt (int samplePosition) const;              // -1 when the sequencer is not running
+    void applyAutomation (SoundValues& values, double position) const;   // Recorded values of the controls not being touched
+    double automationPositionAt (int samplePosition) const;              // In steps; -1 when the sequencer is not running
     void assignSamples (KickControls& controls, const std::shared_ptr<const KickSample>& sampleA,
                         const std::shared_ptr<const KickSample>& sampleB) const;
 

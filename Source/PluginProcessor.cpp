@@ -143,6 +143,8 @@ void FavKicksProcessor::assignSamples (KickControls& c, const std::shared_ptr<co
 
 namespace
 {
+    constexpr int kTimbreChunk = 32;   // Samples between live timbre updates while the sequencer plays
+
     // TimbreLock bit of a lockable control, 0 for controls set at trigger time only
     std::uint32_t timbreLockFor (int param)
     {
@@ -160,7 +162,7 @@ namespace
     }
 }
 
-void FavKicksProcessor::startNote (int note, float velocity, const KickControls& baseControls, int step, int automationPoint)
+void FavKicksProcessor::startNote (int note, float velocity, const KickControls& baseControls, int step, double automationPosition)
 {
     visualizerFeed.hits.fetch_add (1);
     if (step < 0)
@@ -178,7 +180,7 @@ void FavKicksProcessor::startNote (int note, float velocity, const KickControls&
 
     // Order: base sound, automation, the note's locks, the step's locks.
     auto values = baseSoundValues;
-    applyAutomation (values, automationPoint);
+    applyAutomation (values, automationPosition);
     const bool automated = values != baseSoundValues;
     if (! useNote && ! useStep && ! automated)
     {
@@ -269,30 +271,29 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         engine.noteOff (36);
 
     if (auditionPending.exchange (false))
-        startNote (36, 1.0f, baseControls, -1, automationPointAt (0));
+        startNote (36, 1.0f, baseControls, -1, automationPositionAt (0));
 
     readHostTempo();
     const int numSequencerEvents = renderSequencer (numSamples);
     recordAutomation (numSamples);
 
-    // Live timbre for the playing voices: base values, with the automation under the playhead
-    {
-        auto liveValues = baseSoundValues;
-        applyAutomation (liveValues, automationPointAt (0));
-        KickControls live = baseControls;
-        applySoundValues (live, liveValues);
-        engine.updateTimbre (live);
-    }
+    // Live timbre for the playing voices: base values, with the automation under the playhead.
+    // While the sequencer plays, it is refreshed every kTimbreChunk samples (smooth automation).
+    updateLiveTimbre (baseControls, 0);
 
     // Sample-accurate events: host MIDI and sequencer steps, merged in time order
     int position = 0;
     const auto renderUpTo = [&] (int eventPos)
     {
         eventPos = juce::jlimit (0, numSamples, eventPos);
-        if (eventPos > position)
+        while (position < eventPos)
         {
-            engine.render (mono + position, eventPos - position);
-            position = eventPos;
+            const int chunkEnd = sequencerRunningNow ? juce::jmin (eventPos, (position / kTimbreChunk + 1) * kTimbreChunk) : eventPos;
+            if (sequencerRunningNow && position > 0 && position % kTimbreChunk == 0)
+                updateLiveTimbre (baseControls, position);
+
+            engine.render (mono + position, chunkEnd - position);
+            position = chunkEnd;
         }
     };
 
@@ -304,7 +305,7 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             const auto& event = sequencerEvents[static_cast<size_t> (nextSequencerEvent++)];
             renderUpTo (event.samplePosition);
             if (event.noteOn)
-                startNote (36, 1.0f, baseControls, event.step, event.step * Automation::kPointsPerStep);   // The step's own point, not a rounded time
+                startNote (36, 1.0f, baseControls, event.step, static_cast<double> (event.step));   // The step's own point, not a rounded time
             else
                 engine.noteOff (36);
         }
@@ -317,7 +318,7 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
         const auto message = metadata.getMessage();
         if (message.isNoteOn())
-            startNote (message.getNoteNumber(), message.getFloatVelocity(), baseControls, -1, automationPointAt (metadata.samplePosition));
+            startNote (message.getNoteNumber(), message.getFloatVelocity(), baseControls, -1, automationPositionAt (metadata.samplePosition));
         else if (message.isNoteOff())
             engine.noteOff (message.getNoteNumber());
         else if (message.isAllNotesOff() || message.isAllSoundOff())
@@ -462,27 +463,35 @@ int FavKicksProcessor::renderSequencer (int numSamples)
     return count;
 }
 
-int FavKicksProcessor::automationPointAt (int samplePosition) const
+double FavKicksProcessor::automationPositionAt (int samplePosition) const
 {
     if (! sequencerRunningNow)
-        return -1;
+        return -1.0;
 
-    const double position = sequencer.getBlockStartPosition() + static_cast<double> (samplePosition) / sequencer.getSamplesPerStep();
-    return Automation::pointAt (position, automationLoopSteps);
+    return sequencer.getBlockStartPosition() + static_cast<double> (samplePosition) / sequencer.getSamplesPerStep();
 }
 
-void FavKicksProcessor::applyAutomation (SoundValues& values, int point) const
+void FavKicksProcessor::applyAutomation (SoundValues& values, double position) const
 {
-    if (point < 0)
+    if (position < 0.0)
         return;
 
     const auto touched = touchedParams.load();
     for (int i = 0; i < NoteLocks::numParams; ++i)
     {
         float value = 0.0f;
-        if ((touched & (1u << i)) == 0 && automation.get (i, point, value))
+        if ((touched & (1u << i)) == 0 && automation.getAt (i, position, automationLoopSteps, value))
             values[static_cast<size_t> (i)] = value;
     }
+}
+
+void FavKicksProcessor::updateLiveTimbre (const KickControls& baseControls, int samplePosition)
+{
+    auto liveValues = baseSoundValues;
+    applyAutomation (liveValues, automationPositionAt (samplePosition));
+    KickControls live = baseControls;
+    applySoundValues (live, liveValues);
+    engine.updateTimbre (live);
 }
 
 void FavKicksProcessor::recordAutomation (int numSamples)

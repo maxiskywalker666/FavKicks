@@ -25,11 +25,15 @@ public:
 
     void setState (const State& newState);
 
-    std::function<void()> onToggle;   // Click
-    std::function<void()> onSelect;   // Right-click or Alt+click: edit the step's locks
+    // Click: on (true); right-click: off (false). Dragging carries on over the other steps,
+    // reported in the parent's coordinates.
+    std::function<void (bool turnOn)> onPaintStart;
+    std::function<void (juce::Point<int> parentPosition)> onPaintDrag;
+    std::function<void()> onSelect;   // Shift+click (or Alt+click): edit the step's locks
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
     void mouseEnter (const juce::MouseEvent& e) override;
     void mouseExit (const juce::MouseEvent& e) override;
 
@@ -38,4 +42,5 @@ private:
     juce::Colour colour;
     State state;
     bool hovered = false;
+    bool painting = false;   // The current drag turns steps on or off
 };

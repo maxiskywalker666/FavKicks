@@ -32,6 +32,10 @@ public:
     void write (int param, int point, float value);
     bool hasAny (int param) const;
 
+    // Value at a position in steps, linearly interpolated with the next point when it has
+    // a value too (smooth playback). False if the point under the position has no value.
+    bool getAt (int param, double positionInSteps, int loopSteps, float& value) const;
+
     void clear (int param);
     void clearAll();
 

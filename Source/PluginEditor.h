@@ -10,6 +10,7 @@
 #include "UI/ArcVisualizer.h"
 #include "UI/StepButton.h"
 #include "UI/RecordButton.h"
+#include "UI/DisplaySlider.h"
 
 #include <array>
 #include <memory>
@@ -178,8 +179,8 @@ private:
     int getStepRows() const;
     void refreshAutomationDisplay();
     void setControlTouched (const juce::Component& control, bool isTouched);
-    juce::Slider seqLengthSlider;
-    juce::Slider seqShuffleSlider;
+    DisplaySlider seqLengthSlider { 1.0, 8 };      // One step per 8 pixels
+    DisplaySlider seqShuffleSlider { 0.01, 3 };    // 1% per 3 pixels
     juce::Label seqLengthLabel;
     juce::Label seqShuffleLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> seqLengthAttachment;
@@ -188,6 +189,8 @@ private:
     void layoutSequencer();
     void refreshSteps();
     void selectStep (int step);   // Edits the step's locks; again to go back to the base sound
+    void paintStepAt (juce::Point<int> editorPosition);   // Drag over the steps: turns them on or off
+    bool stepPaintValue = true;
 
     // LOOP: the loop knob shows Loop (ms) or Loop Division (synced), switched by loopSyncButton.
     juce::TextButton loopSyncButton { "Sync" };

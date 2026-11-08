@@ -1502,11 +1502,14 @@ void FavKicksEditor::setUpSequencer()
     for (int i = 0; i < static_cast<int> (stepButtons.size()); ++i)
     {
         auto button = std::make_unique<StepButton> (i + 1, *groupColours[(i % kStepsPerRow) / 4]);
-        button->onToggle = [this, i]
+        // Click or drag: steps on; right-click or right-drag: steps off; Shift+click: edit the step's locks
+        button->onPaintStart = [this, i] (bool turnOn)
         {
-            kickProcessor.setStepOn (i, ! kickProcessor.isStepOn (i));
+            stepPaintValue = turnOn;
+            kickProcessor.setStepOn (i, turnOn);
             refreshSteps();
         };
+        button->onPaintDrag = [this] (juce::Point<int> editorPosition) { paintStepAt (editorPosition); };
         button->onSelect = [this, i] { selectStep (i); };
         addAndMakeVisible (*button);
         stepButtons[static_cast<size_t> (i)] = std::move (button);
@@ -1516,9 +1519,7 @@ void FavKicksEditor::setUpSequencer()
     const auto setUpDisplay = [this, &state] (juce::Slider& slider, juce::Label& label, const char* paramId, const juce::String& title,
                                              std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& attachment)
     {
-        slider.setSliderStyle (juce::Slider::LinearBarVertical);
         slider.setTextBoxStyle (juce::Slider::TextBoxBelow, true, 0, 0);
-        slider.setVelocityBasedMode (false);
         addAndMakeVisible (slider);
         attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramId, slider);
         if (auto* param = state.getParameter (paramId))
@@ -1597,6 +1598,23 @@ void FavKicksEditor::refreshSteps()
         state.locked = kickProcessor.countNoteLocks (FavKicksProcessor::kStepKeyBase + i) > 0;
         state.inPattern = i < length;
         stepButtons[static_cast<size_t> (i)]->setState (state);
+    }
+}
+
+void FavKicksEditor::paintStepAt (juce::Point<int> editorPosition)
+{
+    for (int i = 0; i < static_cast<int> (stepButtons.size()); ++i)
+    {
+        const auto& button = stepButtons[static_cast<size_t> (i)];
+        if (button != nullptr && button->isVisible() && button->getBounds().contains (editorPosition))
+        {
+            if (kickProcessor.isStepOn (i) != stepPaintValue)
+            {
+                kickProcessor.setStepOn (i, stepPaintValue);
+                refreshSteps();
+            }
+            return;
+        }
     }
 }
 

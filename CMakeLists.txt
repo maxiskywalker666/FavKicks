@@ -59,6 +59,7 @@ target_sources(FavKicks PRIVATE
     Source/UI/StepButton.cpp
     Source/UI/RecordButton.cpp
     Source/UI/TempoSlider.cpp
+    Source/UI/DisplaySlider.cpp
     Source/UI/ArcVisualizer.cpp
 )
 
