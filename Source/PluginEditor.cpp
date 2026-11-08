@@ -41,7 +41,10 @@ namespace
     constexpr int kKnobTextBoxWidth = 84;
     // Step sequencer panel at the bottom
     constexpr int kSequencerY = 600;
-    constexpr int kSequencerHeight = 80;
+    constexpr int kSequencerHeight = 80;        // With one row of steps
+    constexpr int kStepRowHeight = 48;
+    constexpr int kStepRowGap = 6;
+    constexpr int kStepsPerRow = 16;
     constexpr int kStepGap = 4;
     constexpr int kStepGroupGap = 8;
 
@@ -232,6 +235,20 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
         updatePlayButton();
     };
     addAndMakeVisible (playButton);
+
+    recordButton.setToggleState (kickProcessor.isRecordArmed(), juce::dontSendNotification);
+    recordButton.onClick = [this] { kickProcessor.setRecordArmed (recordButton.getToggleState()); };
+    recordButton.onPopupMenu = [this]
+    {
+        juce::PopupMenu menu;
+        menu.addItem ("Clear all automation", [this]
+        {
+            kickProcessor.clearAllAutomation();
+            refreshAutomationDisplay();
+        });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (recordButton));
+    };
+    addAndMakeVisible (recordButton);
     updatePlayButton();
 
     // Drag up/down or double-click to type the tempo.
@@ -278,6 +295,8 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     blendSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     blendSlider.onValueChange = [this] { onBlendValueChanged(); };
+    blendSlider.onDragStart = [this] { setControlTouched (blendSlider, true); };
+    blendSlider.onDragEnd = [this] { setControlTouched (blendSlider, false); };
     blendSlider.addMouseListener (this, false);
     blendSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
     addChildComponent (blendSlider);
@@ -358,7 +377,8 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
 
     setWantsKeyboardFocus (true);
     hitButton.setTooltip ("Hit (H)");
-    setSize (kWidth, kHeight);
+    shownStepRows = getStepRows();
+    setSize (kWidth, kHeight + (shownStepRows - 1) * (kStepRowHeight + kStepRowGap));
 }
 
 bool FavKicksEditor::keyPressed (const juce::KeyPress& key)
@@ -853,6 +873,8 @@ void FavKicksEditor::setUpKnob (Knob& knob, const char* paramId, const juce::Str
     // Envelope previews in the group titles follow their knobs.
     const int knobIndex = static_cast<int> (&knob - knobs.data());
     knob.slider.onValueChange = [this, knobIndex] { onKnobValueChanged (knobIndex); };
+    knob.slider.onDragStart = [this, &knob] { setControlTouched (knob.slider, true); };
+    knob.slider.onDragEnd = [this, &knob] { setControlTouched (knob.slider, false); };
     knob.slider.addMouseListener (this, false);
 }
 
@@ -989,6 +1011,19 @@ void FavKicksEditor::timerCallback()
         updateNoteLockEditing();
     refreshSteps();
 
+    // More than 16 steps: one more row of keys per group of 16, and a taller window
+    kickProcessor.syncAutomationLength();
+    if (getStepRows() != shownStepRows)
+    {
+        shownStepRows = getStepRows();
+        setSize (kWidth, kHeight + (shownStepRows - 1) * (kStepRowHeight + kStepRowGap));
+        repaint();
+    }
+
+    // Record: blinks while armed; knobs show their automation
+    recordButton.setBlinkOn ((juce::Time::getMillisecondCounter() / 400) % 2 == 0);
+    refreshAutomationDisplay();
+
     // Loop sync changed by the host or a preset (the knobs exist once their attachments do)
     if ((knobs[static_cast<size_t> (kLoopKnob)].attachment != nullptr || knobsEditLocks)
         && (kickProcessor.getValueTreeState().getRawParameterValue (ParamIds::loopSync)->load() > 0.5f) != loopKnobSynced)
@@ -1100,7 +1135,8 @@ void FavKicksEditor::paint (juce::Graphics& g)
     drawGroupPanels (g);
 
     // Sequencer panel, in the style of the knob groups
-    const auto sequencerPanel = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin, kSequencerHeight).toFloat();
+    const auto sequencerPanel = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin,
+                                                      kSequencerHeight + (shownStepRows - 1) * (kStepRowHeight + kStepRowGap)).toFloat();
     g.setColour (Theme::panel.darker (0.05f));
     g.fillRoundedRectangle (sequencerPanel, 6.0f);
     g.setColour (Theme::rule);
@@ -1124,7 +1160,8 @@ void FavKicksEditor::resized()
     hitButton.setBounds (kWidth - kMargin - 72, 10, 72, 44);
     resetButton.setBounds (hitButton.getX() - 12 - 76, 14, 76, 36);
     playButton.setBounds (resetButton.getX() - 12 - 72, 14, 72, 36);
-    bpmSlider.setBounds (playButton.getX() - 8 - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
+    recordButton.setBounds (playButton.getX() - 8 - 36, 14, 36, 36);
+    bpmSlider.setBounds (recordButton.getX() - 10 - kBpmDisplayWidth, 14, kBpmDisplayWidth, 36);
     bpmSyncButton.setBounds (bpmSlider.getX() - 8 - 46, 20, 46, 24);
 
     // Visualizer fills the space between the subtitle and the "BPM" caption
@@ -1393,17 +1430,67 @@ void FavKicksEditor::clearLockParam (int param)
 void FavKicksEditor::mouseDown (const juce::MouseEvent& e)
 {
     const int param = lockParamForComponent (e.eventComponent);
-    if (param < 0 || ! e.mods.isPopupMenu() || ! knobsEditLocks || ! kickProcessor.hasNoteLock (lockKey, param))
+    if (param < 0 || ! e.mods.isPopupMenu())
         return;
 
     juce::PopupMenu menu;
-    menu.addItem ("Clear lock", [this, param] { clearLockParam (param); });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (e.eventComponent));
+    if (knobsEditLocks && kickProcessor.hasNoteLock (lockKey, param))
+        menu.addItem ("Clear lock", [this, param] { clearLockParam (param); });
+    if (kickProcessor.hasAutomation (param))
+        menu.addItem ("Clear automation", [this, param]
+        {
+            kickProcessor.clearAutomation (param);
+            refreshAutomationDisplay();
+        });
+
+    if (menu.getNumItems() > 0)
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (e.eventComponent));
 }
 
 void FavKicksEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
     clearLockParam (lockParamForComponent (e.eventComponent));
+}
+
+void FavKicksEditor::setControlTouched (const juce::Component& control, bool isTouched)
+{
+    // Only base-sound edits are recorded (not lock edits).
+    const int param = lockParamForComponent (&control);
+    if (param >= 0)
+        kickProcessor.setParamTouched (param, isTouched && ! knobsEditLocks);
+}
+
+void FavKicksEditor::refreshAutomationDisplay()
+{
+    const auto update = [this] (juce::Slider& slider, int param)
+    {
+        const bool automated = param >= 0 && kickProcessor.hasAutomation (param);
+        float value = 0.0f;
+        const double autoValue = (automated && kickProcessor.getAutomatedValueNow (param, value))
+                               ? slider.valueToProportionOfLength (juce::jlimit (slider.getMinimum(), slider.getMaximum(), static_cast<double> (value)))
+                               : -1.0;
+
+        auto& properties = slider.getProperties();
+        const double previousValue = properties.getWithDefault (kAutoValueProperty, -1.0);
+        if (static_cast<bool> (properties[kAutomatedProperty]) != automated || std::abs (previousValue - autoValue) > 1.0e-4)
+        {
+            properties.set (kAutomatedProperty, automated);
+            properties.set (kAutoValueProperty, autoValue);
+            slider.repaint();
+        }
+    };
+
+    for (int i = 0; i < kNumKnobs; ++i)
+        if (knobs[static_cast<size_t> (i)].attachment != nullptr || knobsEditLocks)   // Range set up
+            update (knobs[static_cast<size_t> (i)].slider, lockParamForKnob (i));
+
+    if (blendSlider.isVisible() && attachedBlendParam != nullptr)
+        update (blendSlider, attachedBlendParam != nullptr ? NoteLocks::findParam (attachedBlendParam) : -1);
+}
+
+int FavKicksEditor::getStepRows() const
+{
+    return juce::jlimit (1, 4, (kickProcessor.getSequenceLength() + kStepsPerRow - 1) / kStepsPerRow);
 }
 
 void FavKicksEditor::setUpSequencer()
@@ -1414,7 +1501,7 @@ void FavKicksEditor::setUpSequencer()
     const juce::Colour* const groupColours[] = { &Theme::keyRed, &Theme::keyOrange, &Theme::keyYellow, &Theme::keyCream };
     for (int i = 0; i < static_cast<int> (stepButtons.size()); ++i)
     {
-        auto button = std::make_unique<StepButton> (i + 1, *groupColours[i / 4]);
+        auto button = std::make_unique<StepButton> (i + 1, *groupColours[(i % kStepsPerRow) / 4]);
         button->onToggle = [this, i]
         {
             kickProcessor.setStepOn (i, ! kickProcessor.isStepOn (i));
@@ -1448,36 +1535,48 @@ void FavKicksEditor::setUpSequencer()
     seqLengthSlider.setTooltip ("Number of steps (drag up or down)");
     seqShuffleSlider.setTooltip ("Shuffle: delays every second sixteenth (drag up or down)");
 
+    layoutSequencer();
     refreshSteps();
 }
 
 void FavKicksEditor::layoutSequencer()
 {
-    auto area = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin, kSequencerHeight).reduced (kGroupPadding + 4, 0);
+    const int rows = shownStepRows;
+    const int panelHeight = kSequencerHeight + (rows - 1) * (kStepRowHeight + kStepRowGap);
+    auto area = juce::Rectangle<int> (kMargin, kSequencerY, kWidth - 2 * kMargin, panelHeight).reduced (kGroupPadding + 4, 0);
     area.removeFromTop (kGroupTitleHeight);
     area.removeFromBottom (8);
 
-    // Steps and shuffle on the left, each a label over a display
-    const auto layoutDisplay = [&area] (juce::Slider& slider, juce::Label& label)
+    // Steps and shuffle on the left of the first row, each a label over a display
+    auto firstRow = area.withHeight (kStepRowHeight);
+    const auto layoutDisplay = [&firstRow] (juce::Slider& slider, juce::Label& label)
     {
-        auto column = area.removeFromLeft (64);
-        area.removeFromLeft (8);
+        auto column = firstRow.removeFromLeft (64);
+        firstRow.removeFromLeft (8);
         label.setBounds (column.removeFromTop (16));
         slider.setBounds (column.withSizeKeepingCentre (60, 28));
     };
     layoutDisplay (seqLengthSlider, seqLengthLabel);
     layoutDisplay (seqShuffleSlider, seqShuffleLabel);
-    area.removeFromLeft (8);
+    const int keysX = firstRow.getX() + 8;
+    const int keysWidth = area.getRight() - keysX;
 
-    // 16 keys in four groups
-    const int numButtons = static_cast<int> (stepButtons.size());
-    const int gaps = (numButtons - 1) * kStepGap + 3 * (kStepGroupGap - kStepGap);
-    const float width = static_cast<float> (area.getWidth() - gaps) / static_cast<float> (numButtons);
-    float x = static_cast<float> (area.getX());
-    for (int i = 0; i < numButtons; ++i)
+    // Rows of 16 keys in groups of four
+    const int gaps = (kStepsPerRow - 1) * kStepGap + 3 * (kStepGroupGap - kStepGap);
+    const float width = static_cast<float> (keysWidth - gaps) / static_cast<float> (kStepsPerRow);
+    for (int i = 0; i < static_cast<int> (stepButtons.size()); ++i)
     {
-        stepButtons[static_cast<size_t> (i)]->setBounds (juce::roundToInt (x), area.getY(), juce::roundToInt (width), area.getHeight());
-        x += width + static_cast<float> ((i % 4 == 3) ? kStepGroupGap : kStepGap);
+        if (stepButtons[static_cast<size_t> (i)] == nullptr)
+            return;
+
+        auto& button = *stepButtons[static_cast<size_t> (i)];
+        const int row = i / kStepsPerRow;
+        const int column = i % kStepsPerRow;
+        button.setVisible (row < rows);
+
+        const float x = static_cast<float> (keysX) + static_cast<float> (column) * (width + static_cast<float> (kStepGap))
+                      + static_cast<float> (column / 4) * static_cast<float> (kStepGroupGap - kStepGap);
+        button.setBounds (juce::roundToInt (x), area.getY() + row * (kStepRowHeight + kStepRowGap), juce::roundToInt (width), kStepRowHeight);
     }
 }
 

@@ -7,6 +7,7 @@
 #include "Dsp/KickEngine.h"
 #include "SampleTabs.h"
 #include "NoteLocks.h"
+#include "Automation.h"
 #include "Dsp/StepSequencer.h"
 #include "VisualizerFeed.h"
 
@@ -58,6 +59,18 @@ public:
     bool isStepOn (int step) const;
     void setStepOn (int step, bool shouldBeOn);
     int getCurrentStep() const;   // -1 when not playing
+    int getSequenceLength() const;
+
+    // Automation (message thread): with record armed, the sound controls being touched are
+    // recorded over the sequencer loop while it plays, replacing what was there.
+    void setRecordArmed (bool shouldRecord);
+    bool isRecordArmed() const;
+    void setParamTouched (int param, bool isTouched);   // NoteLocks param, from a knob drag
+    bool hasAutomation (int param) const;
+    bool getAutomatedValueNow (int param, float& value) const;   // Under the playhead, while playing
+    void clearAutomation (int param);
+    void clearAllAutomation();
+    void syncAutomationLength();   // Repeats the automation when the sequence gets longer
 
     // Tempo: follows the host's tempo until the BPM is changed by hand.
     // getHostBpm() returns 0 when the host gives no tempo (standalone).
@@ -125,7 +138,10 @@ private:
 
     KickControls readControls();
     void applySoundValues (KickControls& controls, const SoundValues& values) const;
-    void startNote (int note, float velocity, const KickControls& baseControls, int step = -1);
+    void startNote (int note, float velocity, const KickControls& baseControls, int step = -1, int automationPoint = -1);
+    void recordAutomation (int numSamples);
+    void applyAutomation (SoundValues& values, int point) const;   // Recorded values of the controls not being touched
+    int automationPointAt (int samplePosition) const;              // -1 when the sequencer is not running
     void assignSamples (KickControls& controls, const std::shared_ptr<const KickSample>& sampleA,
                         const std::shared_ptr<const KickSample>& sampleB) const;
 
@@ -172,11 +188,20 @@ private:
     double hostPpq = 0.0;
     StepSequencer sequencer;
     std::array<StepSequencer::Event, 64> sequencerEvents {};
-    std::atomic<std::uint32_t> stepPattern { 0x1111u };   // Kick on every beat
+    std::atomic<std::uint64_t> stepPattern { 0x1111u };   // Kick on every beat
     std::atomic<int> currentStep { -1 };
     std::atomic<float>* seqLengthParam = nullptr;
     std::atomic<float>* seqShuffleParam = nullptr;
     int renderSequencer (int numSamples);
+
+    // Automation
+    Automation automation;
+    std::atomic<bool> recordArmed { false };
+    std::atomic<std::uint32_t> touchedParams { 0 };
+    bool sequencerRunningNow = false;          // Audio thread, this block
+    int automationLoopSteps = 16;              // Audio thread, this block
+    std::atomic<double> playheadPosition { -1.0 };   // In steps, for the editor (-1: stopped)
+    int lastSequenceLength = 16;               // Message thread, see syncAutomationLength
     double currentSampleRate = 44100.0;
 
     // Sample handling. The message thread publishes the active tab's layers (currentSampleA/B)

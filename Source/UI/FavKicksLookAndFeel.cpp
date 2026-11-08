@@ -73,11 +73,26 @@ void FavKicksLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
     g.setColour (Theme::knobSkirt);
     g.fillEllipse (juce::Rectangle<float> (skirtDiameter, skirtDiameter).withCentre (centre));
 
-    // P-LOCK: ring around the skirt when the value is locked for the selected note
+    // P-LOCK: ring around the skirt when the value is locked for the selected note.
+    // Automation: a thin red ring, and a red dot on the scale at the automated value.
     if (static_cast<bool> (slider.getProperties()[kLockedProperty]))
     {
         g.setColour (Theme::displayText);
         g.drawEllipse (juce::Rectangle<float> (skirtDiameter, skirtDiameter).withCentre (centre).reduced (1.0f), 2.5f);
+    }
+    else if (static_cast<bool> (slider.getProperties()[kAutomatedProperty]))
+    {
+        g.setColour (Theme::ledOn);
+        g.drawEllipse (juce::Rectangle<float> (skirtDiameter, skirtDiameter).withCentre (centre).reduced (1.0f), 1.5f);
+    }
+
+    const double autoValue = slider.getProperties().getWithDefault (kAutoValueProperty, -1.0);
+    if (autoValue >= 0.0)
+    {
+        const float angle = rotaryStartAngle + static_cast<float> (autoValue) * (rotaryEndAngle - rotaryStartAngle);
+        const auto mark = centre.getPointOnCircumference (diameter * 0.5f - 2.0f, angle);
+        g.setColour (Theme::ledOn);
+        g.fillEllipse (mark.x - 3.0f, mark.y - 3.0f, 6.0f, 6.0f);
     }
 
     g.setColour (Theme::knobCap);
@@ -139,11 +154,20 @@ void FavKicksLookAndFeel::drawFader (juce::Graphics& g, juce::Rectangle<float> b
     // Groove with a centre mark
     const float centreY = bounds.getCentreY();
     const auto groove = juce::Rectangle<float> (bounds.getX(), centreY - 2.0f, bounds.getWidth(), 4.0f);
-    g.setColour (Theme::display);
+    g.setColour (static_cast<bool> (slider.getProperties()[kAutomatedProperty]) ? Theme::ledOn.darker (0.3f) : Theme::display);
     g.fillRoundedRectangle (groove, 2.0f);
 
     g.setColour (Theme::headerSubText.withAlpha (0.6f));
     g.fillRect (juce::Rectangle<float> (1.0f, 10.0f).withCentre ({ bounds.getCentreX(), centreY }));
+
+    // Automated value under the playhead
+    const double autoValue = slider.getProperties().getWithDefault (kAutoValueProperty, -1.0);
+    if (autoValue >= 0.0)
+    {
+        const float x = bounds.getX() + static_cast<float> (autoValue) * bounds.getWidth();
+        g.setColour (Theme::ledOn);
+        g.fillRect (juce::Rectangle<float> (3.0f, 14.0f).withCentre ({ x, centreY }));
+    }
 
     // Cap: cream block with a dark index line
     const float capWidth = 14.0f;
@@ -172,10 +196,20 @@ void FavKicksLookAndFeel::drawVerticalFader (juce::Graphics& g, juce::Rectangle<
         g.fillRect (juce::Rectangle<float> (centreX + 6.0f, y - 0.5f, tickWidth, 1.0f));
     }
 
-    // Groove
+    // Groove (red when automated)
     const auto groove = juce::Rectangle<float> (centreX - 2.0f, bounds.getY() - 4.0f, 4.0f, bounds.getHeight() + 8.0f);
-    g.setColour (Theme::display);
+    g.setColour (static_cast<bool> (slider.getProperties()[kAutomatedProperty]) ? Theme::ledOn.darker (0.3f) : Theme::display);
     g.fillRoundedRectangle (groove, 2.0f);
+
+    // Automated value under the playhead: red marks on both sides
+    const double autoValue = slider.getProperties().getWithDefault (kAutoValueProperty, -1.0);
+    if (autoValue >= 0.0)
+    {
+        const float y = bounds.getBottom() - static_cast<float> (autoValue) * bounds.getHeight();
+        g.setColour (Theme::ledOn);
+        g.fillRect (juce::Rectangle<float> (centreX - 14.0f, y - 1.5f, 6.0f, 3.0f));
+        g.fillRect (juce::Rectangle<float> (centreX + 8.0f, y - 1.5f, 6.0f, 3.0f));
+    }
 
     // Cap: cream block with a dark index line, centred on the value
     const float capWidth = juce::jmin (bounds.getWidth(), 26.0f);

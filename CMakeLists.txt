@@ -42,6 +42,7 @@ target_sources(FavKicks PRIVATE
     Source/Parameters.cpp
     Source/SampleTabs.cpp
     Source/NoteLocks.cpp
+    Source/Automation.cpp
     Source/Dsp/DspUtils.cpp
     Source/Dsp/KickModels.cpp
     Source/Dsp/Envelope.cpp
@@ -56,6 +57,7 @@ target_sources(FavKicks PRIVATE
     Source/UI/FavKicksLookAndFeel.cpp
     Source/UI/ModelKeyButton.cpp
     Source/UI/StepButton.cpp
+    Source/UI/RecordButton.cpp
     Source/UI/TempoSlider.cpp
     Source/UI/ArcVisualizer.cpp
 )

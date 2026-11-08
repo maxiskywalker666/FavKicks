@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "Envelope.h"
 #include "KickModels.h"
 #include "KickSample.h"
@@ -8,6 +10,21 @@
 
 // User-facing controls. Every control is relative to the selected model,
 // so the default values always reproduce the model's original character.
+// Timbre controls that can change while a voice plays (see KickControls::lockedTimbre)
+namespace TimbreLock
+{
+    enum : std::uint32_t
+    {
+        tone = 1u << 0,
+        drive = 1u << 1,
+        compress = 1u << 2,
+        level = 1u << 3,
+        filterFreq = 1u << 4,
+        filterReso = 1u << 5,
+        filterEnv = 1u << 6
+    };
+}
+
 struct KickControls
 {
     KickModelId model = KickModelId::TR808;
@@ -37,6 +54,10 @@ struct KickControls
 
     // Loop: the kick restarts every loopLengthMs (0 = off), cut to that length.
     // loopReleaseMs is the time the repeats take to fade out (-60 dB); 0 = no fade.
+    // Timbre controls a playing voice keeps from its trigger (locked by a note or a step).
+    // The others follow KickEngine::updateTimbre while the voice plays.
+    std::uint32_t lockedTimbre = 0;   // TimbreLock bits
+
     float loopLengthMs = 0.0f;
     float loopReleaseMs = 1000.0f;
 

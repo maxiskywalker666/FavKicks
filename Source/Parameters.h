@@ -50,7 +50,7 @@ namespace ParamIds
     const char* blendParamForModel (int modelIndex);
     inline constexpr const char* keyTracking = "keyTracking";
     inline constexpr const char* noteLocks = "noteLocks";
-    inline constexpr const char* seqLength = "seqLength";     // Step sequencer: number of steps (1..16)
+    inline constexpr const char* seqLength = "seqLength";     // Step sequencer: number of steps (1..64)
     inline constexpr const char* seqShuffle = "seqShuffle";   // Step sequencer: shuffle (0..1)   // P-LOCK: each MIDI note plays its own locked variation
 }
 

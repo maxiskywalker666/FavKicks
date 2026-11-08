@@ -16,6 +16,10 @@ public:
     void trigger (const KickControls& controls, float velocity, int midiNote);
     void beginFastRelease();
     void noteOff (int midiNote);   // Starts the release of the envelopes if this voice plays the note
+
+    // Live timbre changes (tone, drive, compress, level, filter) while the voice plays,
+    // except for the controls locked at trigger time.
+    void updateTimbre (const KickControls& live);
     bool isActive() const;
 
     // Adds the voice output into the buffer.
@@ -29,6 +33,7 @@ private:
     float nextLayerSample();
 
     void restartBody();   // Loop: plays the kick again from the start
+
     float renderSample();
     float nextSynthBody();
     float nextSampleBody();
@@ -110,6 +115,15 @@ private:
     int playingNote = -1;
 
     float outputGain = 1.0f;
+    float outputGainTarget = 1.0f;    // Smoothed towards by outputGain
+    float velocityGain = 1.0f;
+    const KickModelSpec* voiceSpec = nullptr;
+    std::uint32_t lockedTimbre = 0;
+    float currentToneOctaves = 0.0f;
+    float currentExtraDrive = 0.0f;
+    float currentCompress = 0.0f;
+    float currentLevelDb = 0.0f;
+    int currentFilterType = 0;
 
     // Loop
     bool loopEnabled = false;

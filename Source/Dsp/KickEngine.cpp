@@ -36,6 +36,12 @@ void KickEngine::allNotesOff()
         voice.beginFastRelease();
 }
 
+void KickEngine::updateTimbre (const KickControls& live)
+{
+    for (auto& voice : voices)
+        voice.updateTimbre (live);
+}
+
 void KickEngine::render (float* output, int numSamples)
 {
     for (auto& voice : voices)

@@ -2,18 +2,18 @@
 
 #include <cstdint>
 
-// 16-step kick sequencer in sixteenth notes, with shuffle (odd steps are delayed).
+// Kick sequencer of up to 64 steps in sixteenth notes, with shuffle (odd steps are delayed).
 // Free-running at a tempo, or locked to the host's musical position. Produces note-on
 // and note-off events with their sample position inside the block.
 class StepSequencer
 {
 public:
-    static constexpr int kNumSteps = 16;
+    static constexpr int kNumSteps = 64;
 
     struct Settings
     {
-        std::uint32_t pattern = 0;   // Bit n set: step n plays
-        int length = kNumSteps;      // 1..16 steps
+        std::uint64_t pattern = 0;   // Bit n set: step n plays
+        int length = 16;             // 1..64 steps
         float shuffle = 0.0f;        // 0..1: odd steps delayed by up to half a step
         double bpm = 120.0;
     };
@@ -42,6 +42,10 @@ public:
     // Step under the playhead, or -1 when stopped
     int getCurrentStep() const;
 
+    // Position of the last rendered block, in steps from the start, and its step length.
+    double getBlockStartPosition() const;
+    double getSamplesPerStep() const;
+
 private:
     int render (const Settings& settings, double startPosition, int numSamples, Event* events, int maxEvents);
 
@@ -50,4 +54,6 @@ private:
     double samplesUntilNoteOff = -1.0;      // Gate of the sounding note
     int soundingStep = 0;
     int currentStep = -1;
+    double blockStartPosition = 0.0;
+    double samplesPerStepNow = 1.0;
 };

@@ -11,6 +11,11 @@ inline constexpr const char* kStepMarksProperty = "favkicksStepMarks";
 // Set to true on a knob or fader whose value is locked for the selected note (P-LOCK).
 inline constexpr const char* kLockedProperty = "favkicksLocked";
 
+// Automation: true when the control has recorded automation, and the automated value
+// under the playhead as a proportion of the range (-1 when none).
+inline constexpr const char* kAutomatedProperty = "favkicksAutomated";
+inline constexpr const char* kAutoValueProperty = "favkicksAutoValue";
+
 // Draws knobs, buttons and toggles in the vintage "Silver" style.
 class FavKicksLookAndFeel : public juce::LookAndFeel_V4
 {

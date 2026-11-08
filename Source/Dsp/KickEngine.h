@@ -16,6 +16,9 @@ public:
     void noteOff (int midiNote);
     void allNotesOff();
 
+    // Live timbre changes for the playing voices (see KickVoice::updateTimbre)
+    void updateTimbre (const KickControls& live);
+
     // Adds mono output into the buffer.
     void render (float* output, int numSamples);
 

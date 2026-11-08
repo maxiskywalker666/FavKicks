@@ -55,6 +55,8 @@ int StepSequencer::render (const Settings& settings, double startPosition, int n
     const double endPosition = startPosition + static_cast<double> (numSamples) / samplesPerStep;
     const double swing = std::clamp (static_cast<double> (settings.shuffle), 0.0, 1.0) * kMaxShuffle;
     const double gateSamples = kGate * samplesPerStep;
+    blockStartPosition = startPosition;
+    samplesPerStepNow = samplesPerStep;
 
     int count = 0;
     const auto push = [&] (double samplePos, int step, bool noteOn)
@@ -110,4 +112,14 @@ int StepSequencer::render (const Settings& settings, double startPosition, int n
 int StepSequencer::getCurrentStep() const
 {
     return currentStep;
+}
+
+double StepSequencer::getBlockStartPosition() const
+{
+    return blockStartPosition;
+}
+
+double StepSequencer::getSamplesPerStep() const
+{
+    return samplesPerStepNow;
 }

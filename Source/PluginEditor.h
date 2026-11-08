@@ -9,6 +9,7 @@
 #include "UI/TempoSlider.h"
 #include "UI/ArcVisualizer.h"
 #include "UI/StepButton.h"
+#include "UI/RecordButton.h"
 
 #include <array>
 #include <memory>
@@ -134,6 +135,7 @@ private:
 
     // Step sequencer transport
     juce::TextButton playButton { "Play" };
+    RecordButton recordButton;   // Arms automation recording
     TempoSlider bpmSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bpmAttachment;
     juce::TextButton bpmSyncButton { "Sync" };   // Lit while the tempo follows the host
@@ -171,7 +173,11 @@ private:
     std::array<Knob, kNumKnobs> knobs;
 
     // Step sequencer row at the bottom: steps count, shuffle and 16 step keys.
-    std::array<std::unique_ptr<StepButton>, 16> stepButtons;
+    std::array<std::unique_ptr<StepButton>, 64> stepButtons;
+    int shownStepRows = 1;        // One row of 16 keys per started group of 16 steps
+    int getStepRows() const;
+    void refreshAutomationDisplay();
+    void setControlTouched (const juce::Component& control, bool isTouched);
     juce::Slider seqLengthSlider;
     juce::Slider seqShuffleSlider;
     juce::Label seqLengthLabel;

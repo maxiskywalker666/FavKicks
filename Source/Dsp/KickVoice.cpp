@@ -15,6 +15,7 @@ namespace
     constexpr float kFilterEnvOctaves = 6.0f;      // Filter envelope depth at +/-1
     constexpr int kFilterUpdateInterval = 4;       // Samples between filter coefficient updates
     constexpr float kLoopFadeMs = 1.0f;            // Fade at the end of each loop
+    constexpr float kLevelSmoothing = 0.002f;      // Per-sample step of live level changes (about 10 ms)
 
     float dbToGain (float db)
     {
@@ -134,8 +135,18 @@ void KickVoice::trigger (const KickControls& controls, float velocity, int midiN
                   : 1.0f;   // No release: the loop runs until the note ends or a new kick comes in
 
     // Level and velocity
-    const float velocityGain = 1.0f - controls.velocitySensitivity * (1.0f - std::clamp (velocity, 0.0f, 1.0f));
+    velocityGain = 1.0f - controls.velocitySensitivity * (1.0f - std::clamp (velocity, 0.0f, 1.0f));
     outputGain = spec.outputGain * dbToGain (controls.levelDb) * velocityGain;
+    outputGainTarget = outputGain;
+
+    // Remembered for live timbre changes
+    voiceSpec = &spec;
+    lockedTimbre = controls.lockedTimbre;
+    currentToneOctaves = controls.toneOctaves;
+    currentExtraDrive = controls.extraDrive;
+    currentCompress = controls.compressAmount;
+    currentLevelDb = controls.levelDb;
+    currentFilterType = controls.filterType;
 
     releasing = false;
     releaseGain = 1.0f;
@@ -256,6 +267,73 @@ bool KickVoice::setUpSampleBody (const KickModelSpec& spec, const KickControls& 
     samplePosition = 0.0;
     sampleFinished = false;
     return true;
+}
+
+void KickVoice::updateTimbre (const KickControls& live)
+{
+    if (! active || voiceSpec == nullptr)
+        return;
+
+    const auto& spec = *voiceSpec;
+    const auto isFree = [this] (std::uint32_t bit) { return (lockedTimbre & bit) == 0; };
+
+    if (isFree (TimbreLock::tone) && live.toneOctaves != currentToneOctaves)
+    {
+        currentToneOctaves = live.toneOctaves;
+        const float cutoff = spec.toneCutoffHz * std::pow (2.0f, currentToneOctaves);
+        toneEnabled = cutoff < std::min (maxFreqHz, kToneBypassHz);
+        toneFilter.setCutoff (cutoff, 0.707f);
+    }
+
+    if (isFree (TimbreLock::drive) && live.extraDrive != currentExtraDrive)
+    {
+        currentExtraDrive = live.extraDrive;
+        const float drive = std::clamp (spec.drive + currentExtraDrive, 0.0f, 1.0f);
+        driveEnabled = drive > 0.0f;
+        driveGain = 1.0f + drive * 8.0f;
+        driveNormalise = 1.0f / std::tanh (driveGain);
+    }
+
+    if (isFree (TimbreLock::compress) && live.compressAmount != currentCompress)
+    {
+        currentCompress = live.compressAmount;
+        compressor.setAmount (currentCompress);
+    }
+
+    if (isFree (TimbreLock::level) && live.levelDb != currentLevelDb)
+    {
+        currentLevelDb = live.levelDb;
+        outputGainTarget = spec.outputGain * dbToGain (currentLevelDb) * velocityGain;
+    }
+
+    // Filter: the type stays the trigger's; cutoff, resonance and envelope depth follow.
+    bool filterChanged = false;
+    if (isFree (TimbreLock::filterFreq) && live.filterCutoffHz != filterCutoffHz)
+    {
+        filterCutoffHz = live.filterCutoffHz;
+        filterChanged = true;
+    }
+    if (isFree (TimbreLock::filterReso) && live.filterResonance != filterResonance)
+    {
+        filterResonance = live.filterResonance;
+        filterChanged = true;
+    }
+    if (isFree (TimbreLock::filterEnv) && live.filterEnvAmount * kFilterEnvOctaves != filterEnvOctaves)
+    {
+        filterEnvOctaves = live.filterEnvAmount * kFilterEnvOctaves;
+        filterChanged = true;
+    }
+
+    if (filterChanged)
+    {
+        const auto type = static_cast<MultiFilter::Type> (std::clamp (currentFilterType, 0, static_cast<int> (MultiFilter::Type::Count) - 1));
+        const bool isLowPass = type == MultiFilter::Type::LP2 || type == MultiFilter::Type::LP1;
+        const bool wasEnabled = filterEnabled;
+        filterEnabled = ! (isLowPass && filterCutoffHz >= kToneBypassHz && std::abs (filterEnvOctaves) < 1.0e-3f * kFilterEnvOctaves);
+        if (filterEnabled && ! wasEnabled)
+            filter.reset();
+        filterUpdateCounter = 0;   // New coefficients on the next sample
+    }
 }
 
 void KickVoice::restartBody()
@@ -433,6 +511,7 @@ float KickVoice::renderSample()
     }
 
     x *= ampEnvelope.next();
+    outputGain += (outputGainTarget - outputGain) * kLevelSmoothing;
     x *= outputGain;
 
     // Loop release: the repeats fade out, then the voice ends.
