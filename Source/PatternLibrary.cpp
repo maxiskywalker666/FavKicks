@@ -130,7 +130,11 @@ void PatternLibrary::loadFromDisk()
         patterns.push_back (std::move (pattern));
     }
 
-    std::sort (patterns.begin(), patterns.end(), [] (const Pattern& a, const Pattern& b) { return a.createdMs < b.createdMs; });
+    std::sort (patterns.begin(), patterns.end(), [] (const Pattern& a, const Pattern& b)
+    {
+        // Creation order; the id keeps the order stable for those made in the same millisecond
+        return a.createdMs != b.createdMs ? a.createdMs < b.createdMs : a.id < b.id;
+    });
 }
 
 bool PatternLibrary::isValidIndex (int index) const

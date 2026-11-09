@@ -145,7 +145,11 @@ void KickLibrary::loadFromDisk (const KickSettings& defaults)
         kicks.push_back (std::move (kick));
     }
 
-    std::sort (kicks.begin(), kicks.end(), [] (const Kick& a, const Kick& b) { return a.createdMs < b.createdMs; });
+    std::sort (kicks.begin(), kicks.end(), [] (const Kick& a, const Kick& b)
+    {
+        // Creation order; the id keeps the order stable for those made in the same millisecond
+        return a.createdMs != b.createdMs ? a.createdMs < b.createdMs : a.id < b.id;
+    });
 }
 
 bool KickLibrary::isValidIndex (int index) const

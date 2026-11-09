@@ -85,6 +85,8 @@ private:
     void layoutKeys();
     void showModelKeyMenu (int model);
     void showKickMenu (int kickIndex);
+    void showSampleDraftMenu();
+    bool isSampleKey (int model) const;   // The SAMPLE model key is the "Sample" draft tab
     void askNameAndSaveKick();
     void onKickChanged();   // Another kick plays: keys, well and knobs follow
 
@@ -174,12 +176,13 @@ private:
     juce::Label builtInInfoLabel;
 
     // Saved kicks are keys right of the model keys (right-click: save, revert, rename,
-    // delete), followed by a "+ save" key. All keys scroll horizontally.
+    // delete), then the "Sample" draft tab while open. They scroll horizontally; "+ Add"
+    // stays at the right.
     juce::Viewport keysViewport;
     juce::Component keysHolder;
     std::vector<std::unique_ptr<ModelKeyButton>> kickKeys;
     juce::StringArray kickKeyNames;   // To detect renamed, added or removed kicks
-    std::unique_ptr<ModelKeyButton> saveKickKey;
+    std::unique_ptr<ModelKeyButton> addKickKey;   // "+ Add", pinned right of the scrolling keys
     std::unique_ptr<juce::AlertWindow> nameDialog;
 
     juce::Viewport patternViewport;

@@ -28,6 +28,7 @@ namespace
     const juce::Identifier kActiveProperty ("active");
     const juce::Identifier kActiveModifiedProperty ("activeModified");
     const juce::Identifier kScratchModelProperty ("scratchModel");
+    const juce::Identifier kSampleDraftProperty ("sampleDraft");
     const juce::Identifier kModelProperty ("model");
     const char* const kLayerPathProperties[] = { "layerA", "layerB" };
 
@@ -1057,9 +1058,12 @@ int FavKicksProcessor::saveKickAs (const juce::String& name)
     if (index < 0)
         return -1;
 
-    // The edits went into the new kick: a saved kick it came from goes back to its saved state.
+    // The edits went into the new kick: a saved kick it came from goes back to its saved
+    // state, and the Sample draft closes.
     if (activeKick >= 0)
         kickLibrary.revert (activeKick);
+    else if (scratchModel == static_cast<int> (KickModelId::Sample))
+        resetSampleDraft();
 
     activeKick = index;
     publishActiveKick();
@@ -1124,6 +1128,8 @@ void FavKicksProcessor::deleteSavedKick (int index)
             scratch.layerFiles = settings.layerFiles;
         }
         activeKick = kScratchKick;
+        if (scratchModel == static_cast<int> (KickModelId::Sample))
+            sampleDraftOpen = true;   // The deleted kick's sound stays, as an unsaved Sample tab
     }
     else if (activeKick > index)
     {
@@ -1131,6 +1137,59 @@ void FavKicksProcessor::deleteSavedKick (int index)
     }
 
     kickLibrary.remove (index);
+    publishActiveKick();
+}
+
+bool FavKicksProcessor::isSampleDraftOpen() const
+{
+    // Also open when the Sample model plays without a saved kick (host automation, old sessions)
+    return sampleDraftOpen || (activeKick == kScratchKick && scratchModel == static_cast<int> (KickModelId::Sample));
+}
+
+bool FavKicksProcessor::isSampleDraftModified() const
+{
+    const auto sampleModel = static_cast<size_t> (KickModelId::Sample);
+    const bool playing = activeKick == kScratchKick && scratchModel == static_cast<int> (KickModelId::Sample);
+    const auto draft = playing ? readLiveKick() : scratchKicks[sampleModel];
+
+    auto fresh = defaultKick;
+    fresh.model = static_cast<int> (KickModelId::Sample);
+    return ! draft.sameSoundAs (fresh);
+}
+
+void FavKicksProcessor::resetSampleDraft()
+{
+    auto& draft = scratchKicks[static_cast<size_t> (KickModelId::Sample)];
+    draft = defaultKick;
+    draft.model = static_cast<int> (KickModelId::Sample);
+    sampleDraftOpen = false;
+}
+
+void FavKicksProcessor::openSampleDraft()
+{
+    if (! isSampleDraftOpen())
+    {
+        kickBeforeDraft = activeKick;
+        modelBeforeDraft = scratchModel;
+        resetSampleDraft();
+    }
+
+    sampleDraftOpen = true;
+    switchToKick (kScratchKick, static_cast<int> (KickModelId::Sample));
+}
+
+void FavKicksProcessor::closeSampleDraft()
+{
+    const bool wasPlaying = activeKick == kScratchKick && scratchModel == static_cast<int> (KickModelId::Sample);
+    if (wasPlaying)
+    {
+        // Back to the kick played before, or the first model key
+        const bool savedStillThere = kickBeforeDraft >= 0 && kickBeforeDraft < kickLibrary.getNumKicks();
+        const int model = modelBeforeDraft != static_cast<int> (KickModelId::Sample) ? modelBeforeDraft : 0;
+        switchToKick (savedStillThere ? kickBeforeDraft : kScratchKick, model);
+    }
+
+    resetSampleDraft();
     publishActiveKick();
 }
 
@@ -2019,6 +2078,7 @@ void FavKicksProcessor::writeKicksState (juce::ValueTree& state)
     juce::ValueTree kicks (kKicksType);
     kicks.setProperty (kActiveProperty, kickLibrary.getId (activeKick), nullptr);
     kicks.setProperty (kScratchModelProperty, scratchModel, nullptr);
+    kicks.setProperty (kSampleDraftProperty, isSampleDraftOpen(), nullptr);
 
     // Model keys, and the pending edits of saved kicks
     for (const auto& scratch : scratchKicks)
@@ -2091,6 +2151,7 @@ void FavKicksProcessor::readKicksState (const juce::ValueTree& kicks, const juce
 
     const int model = juce::jlimit (0, getNumKickModels() - 1, juce::roundToInt (modelParam->load()));
     const auto sampleModel = static_cast<size_t> (KickModelId::Sample);
+    sampleDraftOpen = false;
 
     if (kicks.isValid())
     {
@@ -2120,6 +2181,7 @@ void FavKicksProcessor::readKicksState (const juce::ValueTree& kicks, const juce
         }
 
         activeKick = kickLibrary.findById (kicks.getProperty (kActiveProperty).toString());
+        sampleDraftOpen = static_cast<bool> (kicks.getProperty (kSampleDraftProperty, false));
     }
     else
     {

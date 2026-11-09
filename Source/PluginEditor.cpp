@@ -375,13 +375,18 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     sampleNameLabel.setJustificationType (juce::Justification::centredLeft);
     addChildComponent (sampleNameLabel);
 
-    // "+ save" key: saves the playing kick as a new kick
-    saveKickKey = std::make_unique<ModelKeyButton> ("+ Save", Theme::panel);
-    saveKickKey->setButtonText ("+ Save");
-    saveKickKey->setShowsLed (false);
-    saveKickKey->setTooltip ("Save this kick (model, samples and settings) as a new kick");
-    saveKickKey->onClick = [this] { askNameAndSaveKick(); };
-    keysHolder.addChildComponent (*saveKickKey);
+    // "+ Add": opens a new "Sample" tab, always at the right of the row
+    addKickKey = std::make_unique<ModelKeyButton> ("+ Add", Theme::panel);
+    addKickKey->setButtonText ("+ Add");
+    addKickKey->setShowsLed (false);
+    addKickKey->setTooltip ("New kick from your samples: opens a Sample tab, saved with a name from its right-click menu");
+    addKickKey->onClick = [this]
+    {
+        kickProcessor.openSampleDraft();
+        onKickChanged();
+        keysViewport.setViewPosition (keysHolder.getWidth(), 0);   // Bring the new tab into view
+    };
+    addAndMakeVisible (*addKickKey);
 
     // Pattern row of the sequencer
     scratchPatternKey = std::make_unique<ModelKeyButton> ("Pattern", Theme::keyCream);
@@ -644,7 +649,10 @@ void FavKicksEditor::setUpModelKeys()
         auto& key = modelKeys[static_cast<size_t> (i)];
         key = std::make_unique<ModelKeyButton> (getKickModelSpec (i).name, *kKeyColours[i]);
         key->setButtonText (getKickModelSpec (i).name);
-        key->setTooltip ("Starting point of the " + juce::String (getKickModelSpec (i).name) + " - right-click to save it as a kick");
+        key->setTooltip (isSampleKey (i) ? juce::String ("New kick from your samples, not saved yet - right-click to save it with a name")
+                                         : "Starting point of the " + juce::String (getKickModelSpec (i).name) + " - right-click to save it as a kick");
+        if (isSampleKey (i))
+            key->setVisible (false);   // Shown while the draft is open
         key->onClick = [this, i]
         {
             // P-LOCK editing: the key becomes the selected note's source.
@@ -665,8 +673,15 @@ void FavKicksEditor::setUpModelKeys()
             kickProcessor.selectScratchKick (i);
             onKickChanged();
         };
-        key->onPopupMenu = [this, i] { showModelKeyMenu (i); };
-        keysHolder.addAndMakeVisible (*key);
+        key->onPopupMenu = [this, i]
+        {
+            if (isSampleKey (i))
+                showSampleDraftMenu();
+            else
+                showModelKeyMenu (i);
+        };
+        keysHolder.addChildComponent (*key);
+        key->setVisible (! isSampleKey (i));
     }
 
     keysViewport.setViewedComponent (&keysHolder, false);
@@ -915,20 +930,28 @@ void FavKicksEditor::refreshKeyStates()
         kickKeys[i]->setModified (kickProcessor.isSavedKickModified (static_cast<int> (i)));
     }
 
-    const bool showSave = ! knobsEditLocks;
-    if (saveKickKey != nullptr && saveKickKey->isVisible() != showSave)
-        saveKickKey->setVisible (showSave);
+    // The Sample draft tab, while open
+    if (auto& sampleKey = modelKeys[static_cast<size_t> (KickModelId::Sample)]; sampleKey != nullptr)
+    {
+        sampleKey->setVisible (kickProcessor.isSampleDraftOpen());
+        sampleKey->setModified (kickProcessor.isSampleDraftModified());
+    }
+
+    if (addKickKey != nullptr)
+        addKickKey->setEnabled (! knobsEditLocks);
 
     layoutKeys();
 }
 
 void FavKicksEditor::layoutKeys()
 {
-    // Model keys, then saved tabs, then "+ save"; the holder scrolls inside the viewport.
+    // Model keys, then saved kicks, then the Sample draft; the holder scrolls inside the
+    // viewport. "+ Add" sits outside it, at the right.
     int x = 0;
-    for (auto& key : modelKeys)
+    for (int i = 0; i < kNumModels; ++i)
     {
-        if (key == nullptr)
+        auto& key = modelKeys[static_cast<size_t> (i)];
+        if (key == nullptr || isSampleKey (i))
             continue;
         key->setBounds (x, 0, kKeyWidth, kKeyHeight);
         x += kKeyWidth + kKeyGap;
@@ -941,13 +964,17 @@ void FavKicksEditor::layoutKeys()
         x += width + kKeyGap;
     }
 
-    if (saveKickKey != nullptr && saveKickKey->isVisible())
+    if (auto& sampleKey = modelKeys[static_cast<size_t> (KickModelId::Sample)]; sampleKey != nullptr && sampleKey->isVisible())
     {
-        saveKickKey->setBounds (x, 0, kKeyWidth, kKeyHeight);
+        sampleKey->setBounds (x, 0, kKeyWidth, kKeyHeight);
         x += kKeyWidth + kKeyGap;
     }
 
-    const int viewWidth = kWidth - 2 * kMargin;
+    const int addX = kWidth - kMargin - kKeyWidth;
+    if (addKickKey != nullptr)
+        addKickKey->setBounds (addX, kKeysY, kKeyWidth, kKeyHeight);
+
+    const int viewWidth = addX - kKeyGap - kMargin;
     keysViewport.setBounds (kMargin, kKeysY, viewWidth, kKeyHeight + kKeysScrollBarGap + kKeysScrollBarHeight);
     keysHolder.setSize (juce::jmax (x - kKeyGap, viewWidth), kKeyHeight);
 }
@@ -979,6 +1006,45 @@ void FavKicksEditor::showModelKeyMenu (int model)
     });
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (modelKeys[static_cast<size_t> (model)].get()));
+}
+
+bool FavKicksEditor::isSampleKey (int model) const
+{
+    return model == static_cast<int> (KickModelId::Sample);
+}
+
+void FavKicksEditor::showSampleDraftMenu()
+{
+    const auto sampleModel = static_cast<int> (KickModelId::Sample);
+    const auto openIt = [this, sampleModel]
+    {
+        if (kickProcessor.getActiveKick() != FavKicksProcessor::kScratchKick || getCurrentModel() != sampleModel)
+        {
+            kickProcessor.selectScratchKick (sampleModel);
+            onKickChanged();
+        }
+    };
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Sample (not saved)");
+    menu.addItem ("Save...", ! knobsEditLocks, false, [this, openIt]
+    {
+        openIt();
+        askNameAndSaveKick();
+    });
+    menu.addItem ("Reset to the original sound", ! knobsEditLocks, false, [this, openIt]
+    {
+        openIt();
+        resetToModelDefaults();
+    });
+    menu.addSeparator();
+    menu.addItem ("Discard", ! knobsEditLocks, false, [this]
+    {
+        kickProcessor.closeSampleDraft();
+        onKickChanged();
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (modelKeys[static_cast<size_t> (sampleModel)].get()));
 }
 
 void FavKicksEditor::showKickMenu (int kickIndex)
@@ -1043,8 +1109,9 @@ void FavKicksEditor::showKickMenu (int kickIndex)
 void FavKicksEditor::askNameAndSaveKick()
 {
     const int active = kickProcessor.getActiveKick();
+    const auto modelName = isSampleKey (getCurrentModel()) ? juce::String ("Sample") : juce::String (getKickModelSpec (getCurrentModel()).name);
     const auto defaultName = active >= 0 ? kickProcessor.getSavedKickName (active) + " 2"
-                                         : juce::String (getKickModelSpec (getCurrentModel()).name) + " " + juce::String (kickProcessor.getNumSavedKicks() + 1);
+                                         : modelName + " " + juce::String (kickProcessor.getNumSavedKicks() + 1);
 
     askForName ("Save kick", "Name of the new kick: its model, samples and settings. It is kept in every FavKicks until you delete it.",
                 defaultName, "Save", [this] (const juce::String& name)
@@ -1336,8 +1403,8 @@ void FavKicksEditor::loadFileForCurrentModel (const juce::File& file)
         return;
     }
 
-    // 707 and LinnDrum: switch to the SAMPLE key and load the file as its layer A.
-    kickProcessor.selectScratchKick (static_cast<int> (KickModelId::Sample));
+    // 707 and LinnDrum: a new Sample tab, with the file as its layer A.
+    kickProcessor.openSampleDraft();
     onKickChanged();
     loadSampleLayerFromFile (0, file);
 }

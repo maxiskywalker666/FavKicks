@@ -115,6 +115,13 @@ public:
     void renameSavedKick (int index, const juce::String& newName);
     void deleteSavedKick (int index);
 
+    // The Sample draft: a new, unsaved kick of the Sample model, opened by "+ Add" as a
+    // "Sample" tab. Saving it (with a name) makes it a saved kick and closes the draft.
+    bool isSampleDraftOpen() const;
+    bool isSampleDraftModified() const;   // Has samples or settings of its own
+    void openSampleDraft();               // Opens it if needed, and plays it
+    void closeSampleDraft();              // Discards it; the kick played before comes back
+
     // Samples of the playing kick: layer A (0) is the Sample model's first layer, or the
     // sample layered with a synth model; layer B (1) is the Sample model's second layer.
     // The model keys of synth models share their layered sample with every instance.
@@ -317,6 +324,10 @@ private:
     KickSettings defaultKick;                         // Every value at its default
     std::array<KickSettings, kNumModels> scratchKicks;
     int activeKick = kScratchKick;
+    bool sampleDraftOpen = false;
+    int kickBeforeDraft = kScratchKick;               // To come back to when the draft is discarded
+    int modelBeforeDraft = 0;
+    void resetSampleDraft();
     int scratchModel = 0;                             // Model of the active scratch kick
     std::array<float, KickParams::numParams> lastCapturedValues {};
     std::array<std::atomic<float>*, KickParams::numParams> kickParams {};
