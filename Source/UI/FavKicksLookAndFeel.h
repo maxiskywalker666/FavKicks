@@ -5,6 +5,9 @@
 // Set this component property to true on a filled TextButton to keep the regular font size.
 inline constexpr const char* kCompactButtonProperty = "favkicksCompact";
 
+// Set on a TextButton to draw its label at this font height (e.g. the small M square).
+inline constexpr const char* kButtonFontHeightProperty = "favkicksButtonFontHeight";
+
 // Set to true on a stepped rotary slider: radial marks at each step replace the scale dots.
 inline constexpr const char* kStepMarksProperty = "favkicksStepMarks";
 
@@ -18,6 +21,9 @@ inline constexpr const char* kLockedProperty = "favkicksLocked";
 // under the playhead as a proportion of the range (-1 when none).
 inline constexpr const char* kAutomatedProperty = "favkicksAutomated";
 inline constexpr const char* kAutoValueProperty = "favkicksAutoValue";
+
+// Set to true on the header volume knob: small machined knob with a knurled skirt, drawn on the dark header.
+inline constexpr const char* kHeaderKnobProperty = "favkicksHeaderKnob";
 
 // Draws knobs, buttons and toggles in the vintage "Silver" style.
 class FavKicksLookAndFeel : public juce::LookAndFeel_V4
@@ -42,6 +48,8 @@ public:
                            float sliderPos, float minSliderPos, float maxSliderPos,
                            juce::Slider::SliderStyle style, juce::Slider& slider) override;
 
+    void drawHeaderKnob (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos,
+                         float rotaryStartAngle, float rotaryEndAngle, juce::Slider& slider);
     void drawFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider);
     void drawVerticalFader (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos, juce::Slider& slider);
 

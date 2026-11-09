@@ -23,8 +23,10 @@ int BendKeys::directionAt (juce::Point<float> position) const
 
 void BendKeys::paint (juce::Graphics& g)
 {
-    // Same body as the tempo display, square on its left side where the two meet
-    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    // Same body as the tempo display, square on its left side where the two meet. A bar slider
+    // draws its frame 1 px inside its bounds, so the frame here is inset the same way on the top,
+    // bottom and right; the left side runs under the display, which draws the line between them.
+    const auto bounds = getLocalBounds().toFloat().reduced (1.5f).withLeft (0.0f);
     juce::Path body;
     body.addRoundedRectangle (bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(), 4.0f, 4.0f, false, true, false, true);
     g.setColour (Theme::display);
@@ -48,14 +50,17 @@ void BendKeys::paint (juce::Graphics& g)
     if (litDirection < 0 || pressedDirection < 0)
         lightHalf (bottom, false);
 
-    // Outline, divider and the separation with the display
+    // Outline (not its left side, under the display) and the divider between + and -
     g.setColour (Theme::headerSubText.withAlpha (hovered ? 0.9f : 0.5f));
-    g.strokePath (body, juce::PathStrokeType (1.0f));
-    g.drawHorizontalLine (juce::roundToInt (top.getBottom()), bounds.getX() + 3.0f, bounds.getRight() - 3.0f);
-    g.drawVerticalLine (juce::roundToInt (bounds.getX()), bounds.getY() + 4.0f, bounds.getBottom() - 4.0f);
+    {
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (getLocalBounds().withTrimmedLeft (kDisplayOverlap));
+        g.strokePath (body, juce::PathStrokeType (1.0f));
+    }
+    g.drawHorizontalLine (juce::roundToInt (top.getBottom()), static_cast<float> (kDisplayOverlap) + 3.0f, bounds.getRight() - 3.0f);
 
     // Signs, in the display's digit colour
-    const float arm = juce::jmin (bounds.getWidth(), top.getHeight()) * 0.22f;
+    const float arm = juce::jmin (bounds.getRight() - static_cast<float> (kDisplayOverlap), top.getHeight()) * 0.22f;
     const auto drawSign = [&g, arm] (juce::Point<float> centre, bool plus, bool active)
     {
         g.setColour (active ? Theme::displayText : Theme::displayText.withAlpha (0.7f));
@@ -63,8 +68,9 @@ void BendKeys::paint (juce::Graphics& g)
         if (plus)
             g.fillRect (juce::Rectangle<float> (1.6f, arm * 2.0f).withCentre (centre));
     };
-    drawSign (top.getCentre(), true, litDirection > 0 || pressedDirection > 0);
-    drawSign (bottom.getCentre(), false, litDirection < 0 || pressedDirection < 0);
+    const float visibleCentreX = (static_cast<float> (kDisplayOverlap) + bounds.getRight()) * 0.5f;
+    drawSign ({ visibleCentreX, top.getCentreY() }, true, litDirection > 0 || pressedDirection > 0);
+    drawSign ({ visibleCentreX, bottom.getCentreY() }, false, litDirection < 0 || pressedDirection < 0);
 }
 
 void BendKeys::mouseDown (const juce::MouseEvent& e)

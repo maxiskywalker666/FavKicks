@@ -36,6 +36,9 @@ namespace ParamIds
     inline constexpr float loopLengthOffMs = 670.0f;     // Loop knob fully clockwise: loop off (just above 1/4 at 90 BPM)
     inline constexpr float loopReleaseOffMs = 10000.0f;  // Loop release at the top: no fade (infinite)
     inline constexpr const char* bpm = "bpm";
+    inline constexpr const char* volume = "volume";             // Master output volume (dB), not part of a kick
+    inline constexpr float volumeOffDb = -60.0f;                // Volume knob fully down: silence
+    inline constexpr const char* mute = "mute";                 // Master mute (M square in the header)
     inline constexpr const char* kick707Mix = "kick707Mix";
 
     // Synth/sample blend for each synth model's sample slot

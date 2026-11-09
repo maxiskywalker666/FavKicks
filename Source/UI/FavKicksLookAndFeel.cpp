@@ -59,6 +59,12 @@ void FavKicksLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
                                            juce::Slider& slider)
 {
     const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat();
+    if (static_cast<bool> (slider.getProperties()[kHeaderKnobProperty]))
+    {
+        drawHeaderKnob (g, bounds, sliderPos, rotaryStartAngle, rotaryEndAngle, slider);
+        return;
+    }
+
     const float diameter = juce::jmin (bounds.getWidth(), bounds.getHeight());
     const auto centre = bounds.getCentre();
 
@@ -132,6 +138,88 @@ void FavKicksLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
 
     g.setColour (Theme::knobPointer);
     g.fillPath (pointer, juce::AffineTransform::rotation (angle).translated (centre));
+}
+
+void FavKicksLookAndFeel::drawHeaderKnob (juce::Graphics& g, juce::Rectangle<float> bounds, float sliderPos,
+                                         float rotaryStartAngle, float rotaryEndAngle, juce::Slider& slider)
+{
+    const float diameter = juce::jmin (bounds.getWidth(), bounds.getHeight());
+    const auto centre = bounds.getCentre();
+    const auto angleAt = [rotaryStartAngle, rotaryEndAngle] (float proportion)
+    {
+        return rotaryStartAngle + proportion * (rotaryEndAngle - rotaryStartAngle);
+    };
+
+    // Printed scale: fine ticks, longer every quarter and at both ends
+    const float scaleRadius = diameter * 0.5f - 0.5f;
+    constexpr int numTicks = 21;
+    for (int i = 0; i < numTicks; ++i)
+    {
+        const float angle = angleAt (static_cast<float> (i) / static_cast<float> (numTicks - 1));
+        const bool major = i % 5 == 0;
+        const float length = major ? 4.0f : 2.5f;
+        g.setColour (Theme::headerSubText.withAlpha (major ? 0.9f : 0.45f));
+        g.drawLine ({ centre.getPointOnCircumference (scaleRadius - length, angle),
+                      centre.getPointOnCircumference (scaleRadius, angle) }, major ? 1.2f : 0.8f);
+    }
+
+    // Unity mark (0 dB) in red, when the range has one
+    if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0)
+    {
+        const float angle = angleAt (static_cast<float> (slider.valueToProportionOfLength (0.0)));
+        g.setColour (Theme::accent);
+        g.drawLine ({ centre.getPointOnCircumference (scaleRadius - 5.0f, angle),
+                      centre.getPointOnCircumference (scaleRadius + 0.5f, angle) }, 1.8f);
+    }
+
+    const float angle = angleAt (sliderPos);
+    const float skirtDiameter = diameter - 14.0f;
+    const float capDiameter = skirtDiameter - 9.0f;
+    const auto skirt = juce::Rectangle<float> (skirtDiameter, skirtDiameter).withCentre (centre);
+    const auto cap = juce::Rectangle<float> (capDiameter, capDiameter).withCentre (centre);
+
+    // Soft drop shadow under the knob
+    g.setColour (juce::Colours::black.withAlpha (0.5f));
+    g.fillEllipse (skirt.translated (0.0f, 1.5f).expanded (1.0f));
+
+    // Knurled skirt: dark body with fine ridges that turn with the knob
+    g.setColour (juce::Colour (0xff383734));
+    g.fillEllipse (skirt);
+    constexpr int numRidges = 40;
+    g.setColour (juce::Colour (0xff5c5a54));
+    for (int i = 0; i < numRidges; ++i)
+    {
+        const float ridgeAngle = angle + static_cast<float> (i) * juce::MathConstants<float>::twoPi / static_cast<float> (numRidges);
+        g.drawLine ({ centre.getPointOnCircumference (capDiameter * 0.5f + 0.5f, ridgeAngle),
+                      centre.getPointOnCircumference (skirtDiameter * 0.5f - 0.5f, ridgeAngle) }, 0.8f);
+    }
+
+    // Light from above on the skirt's rim
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.25f), centre.x, skirt.getY(),
+                                             juce::Colours::white.withAlpha (0.0f), centre.x, skirt.getBottom(), false));
+    g.drawEllipse (skirt.reduced (0.5f), 1.0f);
+
+    // Machined aluminium cap, lit from the top left, with faint turning rings
+    juce::ColourGradient metal (juce::Colour (0xfff3f0e8), cap.getX(), cap.getY(),
+                                juce::Colour (0xff8a867d), cap.getRight(), cap.getBottom(), false);
+    metal.addColour (0.55, juce::Colour (0xffc4c0b6));
+    g.setGradientFill (metal);
+    g.fillEllipse (cap);
+
+    g.setColour (juce::Colours::white.withAlpha (0.12f));
+    for (float ring = capDiameter - 4.0f; ring > 4.0f; ring -= 3.0f)
+        g.drawEllipse (juce::Rectangle<float> (ring, ring).withCentre (centre), 0.5f);
+
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.drawEllipse (cap, 0.8f);
+
+    // Indicator: engraved dark line on the cap, continued as a light line across the skirt
+    g.setColour (Theme::knobCap);
+    g.drawLine ({ centre.getPointOnCircumference (capDiameter * 0.15f, angle),
+                  centre.getPointOnCircumference (capDiameter * 0.5f - 1.0f, angle) }, 1.8f);
+    g.setColour (Theme::knobPointer);
+    g.drawLine ({ centre.getPointOnCircumference (capDiameter * 0.5f + 0.5f, angle),
+                  centre.getPointOnCircumference (skirtDiameter * 0.5f + 1.5f, angle) }, 1.8f);
 }
 
 juce::Label* FavKicksLookAndFeel::createSliderTextBox (juce::Slider& slider)
@@ -295,7 +383,11 @@ void FavKicksLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b
     const bool compact = button.getProperties()[kCompactButtonProperty];
     const bool large = filled && ! compact;
 
-    g.setFont (large ? Theme::boldFont (20.0f) : Theme::labelFont (16.0f));
+    const float fontHeight = static_cast<float> (button.getProperties().getWithDefault (kButtonFontHeightProperty, 0.0));
+    if (fontHeight > 0.0f)
+        g.setFont (Theme::labelFont (fontHeight));
+    else
+        g.setFont (large ? Theme::boldFont (20.0f) : Theme::labelFont (16.0f));
     g.setColour (button.findColour (juce::TextButton::textColourOffId));
     g.drawText (button.getButtonText().toUpperCase(), button.getLocalBounds(), juce::Justification::centred);
 }

@@ -37,8 +37,8 @@ namespace
     constexpr double kSwitchWindow = 0.45;    // Steps before the loop end where a queued pattern takes over
 
     constexpr int kTimbreChunk = 32;          // Samples between live timbre updates while the sequencer plays
-    constexpr double kPitchBendRange = 0.05;        // ±5 % of the tempo, like LePlayer
-    constexpr double kPitchBendRampSeconds = 1.2;   // Time to reach the full bend
+    constexpr double kPitchBendRange = 0.10;        // ±10 % of the tempo, like LePlayer
+    constexpr double kPitchBendRampSeconds = 0.8;   // Time to reach the full bend, like LePlayer
     constexpr double kHoldGapSeconds = 0.05;  // A knob still for longer than this is recorded as held
 
     constexpr std::uint32_t kAllTimbreLocks = TimbreLock::tone | TimbreLock::drive | TimbreLock::compress | TimbreLock::level
@@ -94,6 +94,8 @@ FavKicksProcessor::FavKicksProcessor()
     loopSyncParam = parameters.getRawParameterValue (ParamIds::loopSync);
     bpmParam = parameters.getRawParameterValue (ParamIds::bpm);
     keyTrackingParam = parameters.getRawParameterValue (ParamIds::keyTracking);
+    volumeParam = parameters.getRawParameterValue (ParamIds::volume);
+    muteParam = parameters.getRawParameterValue (ParamIds::mute);
 
     for (const auto* id : { ParamIds::bpm, ParamIds::seqLength, ParamIds::seqShuffle, ParamIds::noteLocks })
         parameters.addParameterListener (id, this);
@@ -134,6 +136,16 @@ void FavKicksProcessor::prepareToPlay (double sampleRate, int)
     bandAnalyzer.prepare (sampleRate);
     sequencer.prepare (sampleRate);
     sequencerWasRunning = false;
+    volumeGain.reset (sampleRate, 0.02);
+    volumeGain.setCurrentAndTargetValue (getVolumeGain());
+}
+
+float FavKicksProcessor::getVolumeGain() const
+{
+    const float db = volumeParam->load();
+    if (muteParam->load() >= 0.5f || db <= ParamIds::volumeOffDb + 0.05f)
+        return 0.0f;
+    return juce::Decibels::decibelsToGain (db);
 }
 
 void FavKicksProcessor::releaseResources()
@@ -423,7 +435,19 @@ void FavKicksProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     if (position < numSamples)
         engine.render (mono + position, numSamples - position);
 
-    updateVisualizerFeed (mono, numSamples);
+    updateVisualizerFeed (mono, numSamples);   // Before the volume: the arcs show the kick itself
+
+    // Master volume, last in the chain
+    volumeGain.setTargetValue (getVolumeGain());
+    if (volumeGain.isSmoothing())
+    {
+        for (int i = 0; i < numSamples; ++i)
+            mono[i] *= volumeGain.getNextValue();
+    }
+    else
+    {
+        juce::FloatVectorOperations::multiply (mono, volumeGain.getTargetValue(), numSamples);
+    }
 
     for (int ch = 1; ch < buffer.getNumChannels(); ++ch)
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
@@ -530,6 +554,11 @@ void FavKicksProcessor::updatePitchBend (int numSamples)
     }
     else if (! juce::approximatelyEqual (bendAmount, target))
     {
+        // Reversing (- to + or + to -): drop the old bend at once and ramp from no bend,
+        // instead of ramping back through it first
+        if (bendAmount * target < 0.0)
+            bendAmount = 0.0;
+
         // Gradual, like a CDJ: the full range takes kPitchBendRampSeconds
         const double step = kPitchBendRange / kPitchBendRampSeconds * static_cast<double> (numSamples) / currentSampleRate;
         bendAmount = bendAmount < target ? juce::jmin (target, bendAmount + step) : juce::jmax (target, bendAmount - step);

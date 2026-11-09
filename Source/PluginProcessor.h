@@ -71,7 +71,7 @@ public:
     // A MIDI pitch wheel does the same. Only the free-running sequencer (standalone) bends.
     void startPitchBend (int direction);   // -1 slower, +1 faster
     void stopPitchBend();
-    double getCurrentPitchBend() const;    // -0.05 .. 0.05
+    double getCurrentPitchBend() const;    // -0.10 .. 0.10
     bool isStepOn (int step) const;
     void setStepOn (int step, bool shouldBeOn);
     int getCurrentStep() const;   // -1 when not playing
@@ -405,6 +405,12 @@ private:
     std::atomic<float>* bpmParam = nullptr;
     std::atomic<float>* keyTrackingParam = nullptr;
     std::atomic<float>* loopSyncParam = nullptr;
+
+    // Master output volume, smoothed so turning the knob does not click
+    std::atomic<float>* volumeParam = nullptr;
+    std::atomic<float>* muteParam = nullptr;
+    juce::SmoothedValue<float> volumeGain { 1.0f };
+    float getVolumeGain() const;   // Linear gain of the volume parameter (0 at the bottom or muted)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FavKicksProcessor)
 };

@@ -335,6 +335,27 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
             .withStringFromValueFunction ([] (float value, int) { return juce::String (value, 2); })
             .withValueFromStringFunction (parseNumber)));
 
+    // Master output volume (header knob): applied after everything, not saved with the kicks
+    NormalisableRange<float> volumeRange (ParamIds::volumeOffDb, 6.0f, 0.1f);
+    volumeRange.setSkewForCentre (-12.0f);
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIds::volume, 1 }, "Volume",
+        volumeRange, 0.0f,
+        AudioParameterFloatAttributes()
+            .withLabel ("dB")
+            .withStringFromValueFunction ([] (float value, int)
+            {
+                if (value <= ParamIds::volumeOffDb + 0.05f)
+                    return juce::String ("-inf");
+                return formatSigned (value, "dB");
+            })
+            .withValueFromStringFunction ([] (const juce::String& text)
+            {
+                if (text.containsIgnoreCase ("inf"))
+                    return ParamIds::volumeOffDb;
+                return parseNumber (text);
+            })));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::mute, 1 }, "Mute", false));
+
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::keyTracking, 1 }, "Key Tracking", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIds::noteLocks, 1 }, "P-Lock", false));
 

@@ -152,6 +152,29 @@ private:
     // Electric arc display in the header, between the subtitle and the tempo
     ArcVisualizer arcVisualizer;
 
+    // Master volume in the header, between the subtitle and the visualizer: analog knob,
+    // value display (double-click to type a value) and the M square. Keys: M mute, K / L down / up.
+    juce::Slider volumeSlider;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> volumeAttachment;
+    juce::Label volumeDisplay;
+    juce::TextButton muteButton { "M" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteAttachment;
+    juce::Rectangle<int> volumeCaptionBounds;   // "VOLUME", painted above the display
+    void setUpVolume();
+    void updateVolumeDisplay();
+    void nudgeVolume (float deltaDb);
+    void toggleMute();
+    int volumeKeyDirection = 0;          // K / L held: -1 or +1, 0 when released
+    double volumeKeyDownSinceMs = 0.0;   // Start of the hold, for the speed-up
+
+    // Up / down arrows change the tempo like LePlayer's pitch keys (up slower, down faster)
+    void nudgeTempo (float deltaBpm);
+    void stepTempo (int steps);          // Steps of 0.05 % of the tempo
+    void updateTempoKeys();              // Timer: repeats while an arrow is held, faster after a second
+    int tempoKeyDirection = 0;           // -1 = up arrow (slower), +1 = down arrow (faster), 0 when released
+    int tempoKeyTicks = 0;               // Timer ticks since the last step
+    int tempoKeyHeldTicks = 0;           // Timer ticks since the arrow went down
+
     // Step sequencer transport
     juce::TextButton playButton { "Play" };
     juce::TextButton cueButton { "Cue" };

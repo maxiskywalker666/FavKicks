@@ -175,6 +175,32 @@ namespace
 
     constexpr int kPatternKeyWidth = 76;
     constexpr int kVisualizerWidth = 260;
+    // Volume block in the header: knob, then the caption over the display and the M square
+    constexpr int kVolumeKnobSize = 40;
+    constexpr int kVolumeDisplayWidth = 58;   // Fits "-36.0 dB"
+    constexpr int kVolumeDisplayHeight = 20;  // The M square is exactly this size
+    constexpr int kVolumeDisplayY = 31;
+    constexpr int kVolumeCaptionHeight = 13;
+
+    // Held keys (K / L volume, up / down tempo): a fine step per key repeat, faster while held
+    constexpr double kKeyRampStartMs = 400.0;   // Held this long: the step starts growing
+    constexpr double kKeyRampEndMs = 1500.0;    // Held this long: the fast step is reached
+    constexpr float kVolumeKeyStepDb = 0.1f;
+    constexpr float kVolumeKeyFastStepDb = 1.0f;
+
+    // Up / down arrows: LePlayer's pitch keys. One step is 0.05 % of the tempo; held, a step
+    // every 100 ms for a second, then two steps every timer tick (30 Hz), about 3 % a second.
+    constexpr double kTempoKeyStep = 0.0005;
+    constexpr int kTempoKeyRepeatTicks = 3;
+    constexpr int kTempoKeyFastAfterTicks = 30;
+    constexpr int kTempoKeyFastSteps = 2;
+
+    // Step for a key held for heldMs: the slow step at first, then growing smoothly to the fast step.
+    float heldKeyStep (double heldMs, float slowStep, float fastStep)
+    {
+        const float ramp = static_cast<float> (juce::jlimit (0.0, 1.0, (heldMs - kKeyRampStartMs) / (kKeyRampEndMs - kKeyRampStartMs)));
+        return slowStep + ramp * ramp * (fastStep - slowStep);
+    }
     constexpr int kSeqDarkRule = 3;   // Red stripe on top of the sequencer module
 }
 
@@ -186,6 +212,8 @@ FavKicksEditor::FavKicksEditor (FavKicksProcessor& p)
     auto& state = kickProcessor.getValueTreeState();
 
     setUpModelKeys();
+
+    setUpVolume();
 
     addAndMakeVisible (keyTrackingButton);
     keyTrackingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, ParamIds::keyTracking, keyTrackingButton);
@@ -522,6 +550,44 @@ bool FavKicksEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    // M: mute / unmute
+    if (letter == 'm')
+    {
+        toggleMute();
+        return true;
+    }
+
+    // K / L: volume down / up, 0.1 dB a press, faster while held
+    if (letter == 'k' || letter == 'l')
+    {
+        const int direction = letter == 'l' ? 1 : -1;
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (direction != volumeKeyDirection)
+        {
+            volumeKeyDirection = direction;
+            volumeKeyDownSinceMs = now;
+        }
+
+        const float step = heldKeyStep (now - volumeKeyDownSinceMs, kVolumeKeyStepDb, kVolumeKeyFastStepDb);
+        nudgeVolume (static_cast<float> (direction) * step);
+        return true;
+    }
+
+    // Up / down arrows: the pitch, like a turntable fader. Up slows down, down speeds up.
+    // The keyboard's own repeat is ignored: the timer repeats while held (updateTempoKeys).
+    if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
+    {
+        const int direction = code == juce::KeyPress::upKey ? -1 : 1;
+        if (direction != tempoKeyDirection)
+        {
+            tempoKeyDirection = direction;
+            tempoKeyTicks = 0;
+            tempoKeyHeldTicks = 0;
+            stepTempo (direction);   // The first step lands immediately
+        }
+        return true;
+    }
+
     // H: hit
     if (letter == 'h')
     {
@@ -550,6 +616,11 @@ bool FavKicksEditor::keyStateChanged (bool isKeyDown)
         kickProcessor.cueUp();
         updatePlayButton();
     }
+
+    if (! isKeyDown && volumeKeyDirection != 0
+        && ! juce::KeyPress::isKeyCurrentlyDown ('k') && ! juce::KeyPress::isKeyCurrentlyDown ('K')
+        && ! juce::KeyPress::isKeyCurrentlyDown ('l') && ! juce::KeyPress::isKeyCurrentlyDown ('L'))
+        volumeKeyDirection = 0;
 
     if (! isKeyDown && bendKeyDirection != 0)
     {
@@ -1453,6 +1524,8 @@ void FavKicksEditor::timerCallback()
 {
     updateTempoDisplay();
     updatePlayButton();
+    updateVolumeDisplay();   // Follows the host's automation of volume and mute
+    updateTempoKeys();
 
     // Bend keys light up while the bend is on
     const double bend = kickProcessor.getCurrentPitchBend();
@@ -1597,6 +1670,21 @@ void FavKicksEditor::paint (juce::Graphics& g)
     g.setFont (Theme::labelFont (16.0f));
     g.drawText ("RHYTHM KICK GENERATOR", kMargin + titleWidth + 14, 4, 220, kHeaderHeight, juce::Justification::centredLeft);
 
+    // Volume block: caption, and the dark display behind the value (slightly recessed)
+    g.setColour (Theme::headerSubText);
+    g.setFont (Theme::labelFont (12.0f));
+    g.drawText ("VOLUME", volumeCaptionBounds, juce::Justification::centred);
+
+    const auto volumeDisplayArea = volumeDisplay.getBounds().toFloat();
+    g.setColour (Theme::display);
+    g.fillRoundedRectangle (volumeDisplayArea, 4.0f);   // Same corners as the M square
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.drawLine (volumeDisplayArea.getX() + 3.0f, volumeDisplayArea.getY() + 0.5f,
+                volumeDisplayArea.getRight() - 3.0f, volumeDisplayArea.getY() + 0.5f, 1.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.1f));
+    g.drawLine (volumeDisplayArea.getX() + 3.0f, volumeDisplayArea.getBottom() + 0.5f,
+                volumeDisplayArea.getRight() - 3.0f, volumeDisplayArea.getBottom() + 0.5f, 1.0f);
+
     // Red stripe
     g.setColour (Theme::accent);
     g.fillRect (0, kHeaderHeight, kWidth, kStripeHeight);
@@ -1638,8 +1726,16 @@ void FavKicksEditor::resized()
 
     const int titleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::boldFont (34.0f), "FAVKICKS"));
     const int subtitleWidth = juce::roundToInt (juce::TextLayout::getStringWidth (Theme::labelFont (16.0f), "RHYTHM KICK GENERATOR"));
-    // Visualizer: a fixed width against HIT
-    const int visualizerLeftLimit = kMargin + titleWidth + 14 + subtitleWidth + 18;
+    // Volume block after the subtitle: knob, then "VOLUME" over the display and the M square
+    const int subtitleRight = kMargin + titleWidth + 14 + subtitleWidth;
+    volumeSlider.setBounds (subtitleRight + 18, (kHeaderHeight - kVolumeKnobSize) / 2, kVolumeKnobSize, kVolumeKnobSize);
+    const int volumeColumnX = volumeSlider.getRight() + 6;
+    volumeCaptionBounds = { volumeColumnX, kVolumeDisplayY - kVolumeCaptionHeight - 3, kVolumeDisplayWidth, kVolumeCaptionHeight };
+    volumeDisplay.setBounds (volumeColumnX, kVolumeDisplayY, kVolumeDisplayWidth, kVolumeDisplayHeight);
+    muteButton.setBounds (volumeDisplay.getRight() + 4, kVolumeDisplayY, kVolumeDisplayHeight, kVolumeDisplayHeight);
+
+    // Visualizer: a fixed width against HIT, after the volume block
+    const int visualizerLeftLimit = muteButton.getRight() + 16;
     const int visualizerWidth = juce::jmin (kVisualizerWidth, hitButton.getX() - 18 - visualizerLeftLimit);
     arcVisualizer.setBounds (hitButton.getX() - 18 - visualizerWidth, 14, juce::jmax (40, visualizerWidth), 36);
 
@@ -1648,6 +1744,159 @@ void FavKicksEditor::resized()
     layoutWell (getShownModel());
     layoutKnobGroups();
     layoutSequencer();
+}
+
+void FavKicksEditor::setUpVolume()
+{
+    auto& state = kickProcessor.getValueTreeState();
+
+    // Knob: analog style drawn by the look and feel, double-click back to 0 dB
+    volumeSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    volumeSlider.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    volumeSlider.getProperties().set (kHeaderKnobProperty, true);
+    volumeSlider.onValueChange = [this] { updateVolumeDisplay(); };
+    addAndMakeVisible (volumeSlider);
+    volumeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, ParamIds::volume, volumeSlider);
+    if (auto* param = state.getParameter (ParamIds::volume))
+        volumeSlider.setDoubleClickReturnValue (true, static_cast<double> (param->convertFrom0to1 (param->getDefaultValue())));
+
+    // Value display: double-click to type a value ("-6", "-6 dB", "-inf")
+    volumeDisplay.setFont (Theme::monoFont (13.0f));
+    volumeDisplay.setJustificationType (juce::Justification::centred);
+    volumeDisplay.setBorderSize ({});
+    volumeDisplay.setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+    volumeDisplay.setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
+    volumeDisplay.setColour (juce::Label::textWhenEditingColourId, Theme::displayText);
+    volumeDisplay.setColour (juce::Label::backgroundWhenEditingColourId, Theme::display);
+    volumeDisplay.setColour (juce::Label::outlineWhenEditingColourId, juce::Colours::transparentBlack);
+    volumeDisplay.setEditable (false, true, false);
+    volumeDisplay.onTextChange = [this]
+    {
+        if (auto* param = kickProcessor.getValueTreeState().getParameter (ParamIds::volume))
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->getValueForText (volumeDisplay.getText()));
+            param->endChangeGesture();
+        }
+        updateVolumeDisplay();
+    };
+    addAndMakeVisible (volumeDisplay);
+
+    // M square: outlined when off, filled red when muted
+    muteButton.setClickingTogglesState (true);
+    muteButton.getProperties().set (kCompactButtonProperty, true);
+    muteButton.getProperties().set (kButtonFontHeightProperty, 13.0);
+    muteButton.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+    muteButton.setColour (juce::TextButton::buttonOnColourId, Theme::accent);
+    muteButton.setTooltip ("Mute (M)");
+    muteButton.onClick = [this] { updateVolumeDisplay(); };
+    addAndMakeVisible (muteButton);
+    muteAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, ParamIds::mute, muteButton);
+
+    updateVolumeDisplay();
+}
+
+void FavKicksEditor::updateVolumeDisplay()
+{
+    const bool muted = muteButton.getToggleState();
+
+    // Colours only repaint when they actually change, so this is cheap from the timer.
+    muteButton.setColour (juce::TextButton::textColourOffId, muted ? Theme::accentText : Theme::headerSubText);
+    volumeDisplay.setColour (juce::Label::textColourId, muted ? Theme::ledOn : Theme::displayText);
+
+    if (volumeDisplay.isBeingEdited())
+        return;
+
+    juce::String text ("MUTE");
+    if (! muted)
+        if (auto* param = kickProcessor.getValueTreeState().getParameter (ParamIds::volume))
+            text = param->getCurrentValueAsText();
+
+    if (volumeDisplay.getText() != text)
+        volumeDisplay.setText (text, juce::dontSendNotification);
+}
+
+void FavKicksEditor::nudgeVolume (float deltaDb)
+{
+    auto* param = dynamic_cast<juce::RangedAudioParameter*> (kickProcessor.getValueTreeState().getParameter (ParamIds::volume));
+    if (param == nullptr)
+        return;
+
+    const auto& range = param->getNormalisableRange();
+    const float current = param->convertFrom0to1 (param->getValue());
+    const float target = range.snapToLegalValue (juce::jlimit (range.start, range.end,
+                                                               std::round ((current + deltaDb) * 10.0f) / 10.0f));
+
+    param->beginChangeGesture();
+    param->setValueNotifyingHost (param->convertTo0to1 (target));
+    param->endChangeGesture();
+}
+
+void FavKicksEditor::stepTempo (int steps)
+{
+    // 0.05 % of the tempo per step, on the display's 0.01 BPM grid (at least one hundredth)
+    const double current = bpmSlider.getValue();
+    const double step = juce::jmax (0.01, std::round (current * kTempoKeyStep * 100.0) / 100.0);
+    nudgeTempo (static_cast<float> (steps * step));
+}
+
+void FavKicksEditor::updateTempoKeys()
+{
+    if (tempoKeyDirection == 0)
+        return;
+
+    // JUCE gives no key-up event: the arrow is polled
+    const bool stillDown = juce::KeyPress::isKeyCurrentlyDown (tempoKeyDirection < 0 ? juce::KeyPress::upKey
+                                                                                      : juce::KeyPress::downKey);
+    if (! stillDown)
+    {
+        tempoKeyDirection = 0;
+        return;
+    }
+
+    // Slow phase: one step every kTempoKeyRepeatTicks ticks, so the value can be walked step by step
+    if (tempoKeyHeldTicks < kTempoKeyFastAfterTicks)
+    {
+        ++tempoKeyHeldTicks;
+        if (++tempoKeyTicks >= kTempoKeyRepeatTicks)
+        {
+            tempoKeyTicks = 0;
+            stepTempo (tempoKeyDirection);
+        }
+        return;
+    }
+
+    // Fast phase: several steps on every tick
+    stepTempo (tempoKeyDirection * kTempoKeyFastSteps);
+}
+
+void FavKicksEditor::nudgeTempo (float deltaBpm)
+{
+    auto* param = dynamic_cast<juce::RangedAudioParameter*> (kickProcessor.getValueTreeState().getParameter (ParamIds::bpm));
+    if (param == nullptr)
+        return;
+
+    // From the tempo on display: the host's while following it. Like a drag on the display,
+    // the edit stops following the host.
+    const auto& range = param->getNormalisableRange();
+    const float current = static_cast<float> (bpmSlider.getValue());
+    const float target = range.snapToLegalValue (juce::jlimit (range.start, range.end,
+                                                               std::round ((current + deltaBpm) * 100.0f) / 100.0f));
+
+    param->beginChangeGesture();
+    param->setValueNotifyingHost (param->convertTo0to1 (target));
+    param->endChangeGesture();
+    updateTempoDisplay();
+}
+
+void FavKicksEditor::toggleMute()
+{
+    if (auto* param = kickProcessor.getValueTreeState().getParameter (ParamIds::mute))
+    {
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (param->getValue() >= 0.5f ? 0.0f : 1.0f);
+        param->endChangeGesture();
+    }
 }
 
 const char* FavKicksEditor::paramIdForKnob (int knobIndex) const
@@ -2028,7 +2277,9 @@ void FavKicksEditor::layoutSequencer()
     bpmSyncButton.setBounds (x, y + 6, 44, 24);
     x += 44 + 6;
     bpmSlider.setBounds (x, y, kBpmDisplayWidth, h);
-    bendKeys.setBounds (bpmSlider.getRight(), y, 20, h);
+    // The bend keys slide 2 px under the display, so their frame continues the display's
+    // (the display draws its frame 1 px inside its bounds, see BendKeys::paint).
+    bendKeys.setBounds (bpmSlider.getRight() - BendKeys::kDisplayOverlap, y, 20 + BendKeys::kDisplayOverlap, h);
 
     int right = kWidth - kMargin;
     const auto placeDisplay = [&right, y, h] (juce::Slider& slider, juce::Label& label, int displayWidth, int labelWidth)
